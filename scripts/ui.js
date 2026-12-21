@@ -68,6 +68,15 @@ try {
     await page.locator('#score').textContent(),
     app.s.last().runs + '/' + app.s.last().wickets,
   )
+  // Simulate replacement of ephemeral storage while a phone is disconnected.
+  await context.setOffline(true)
+  await page.locator('#notice').waitFor()
+  app.s.sql('DELETE FROM balls').run()
+  app.tick('Wd')
+  await context.setOffline(false)
+  await page.locator('#status.ok').waitFor({ state: 'attached' })
+  assert.equal(await page.locator('#score').textContent(), '1/0')
+  assert.equal(await page.locator('#overs').textContent(), '(0.0 ov)')
   assert.deepEqual(errors, [])
   console.log(
     'Layouts, sign-up, prediction, Q&A, chat, offline reload and replay passed',
