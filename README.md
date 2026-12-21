@@ -55,7 +55,7 @@ npm run ui
 npm run load -- http://127.0.0.1:3000
 ```
 
-The first command runs isolated tests. The second launches a fresh local Chrome profile, checks 320, 390, 840 and 1440 pixel widths, signs up, predicts, asks, chats and reloads offline. The third needs a running service. Replace the URL with the public origin for a deployment test. It follows six deliveries per connection, checks consecutive sequence numbers and compares a separate reconnect to HTTP history. Server and client clocks should be synchronized. The output also shows the spread between the first and last fan independent of clock offset.
+The first command runs isolated tests. The second launches a fresh local Chrome profile, checks 320, 390, 840 and 1440 pixel widths, signs up, predicts, asks, chats and reloads offline. The third needs a running service. Replace the URL with the public origin for a deployment test. It follows six deliveries per connection, checks consecutive sequence numbers and compares a separate reconnect to HTTP history. The script samples the server clock via the health response header before and after the run. It reports conservative latency bounds and the spread between the first and last fan. Large clock steps invalidate the run.
 
 For two hubs, start an isolated local Redis server, then run `REDIS_URL=redis://127.0.0.1:6379 sh scripts/cluster.sh`. Both processes must share a local SQLite file. Do not point this test at a production Redis channel.
 
@@ -67,9 +67,9 @@ Open a clean browser window, verify a new ball within three seconds, and sign up
 
 ## Measured replay and delivery
 
-21 December 2026, one 50-client run against the Singapore preview, from one client machine. All 300 expected events arrived. The 95th percentile was 92 ms, the maximum was 384 ms and the largest within-ball delivery spread was 336 ms. A separate reconnect recovered both missed deliveries. This sample measures an awake instance and does not guarantee cold-start time or latency worldwide.
+**21 December 2026 · Singapore preview · 50 clients on one test machine.** After calibrating clocks, all 300 expected events arrived in order. A separate client replayed both missed deliveries. The conservative 95th-percentile latency bound was 329 ms. The maximum upper bound was 435 ms and the largest spread between the first and last fan on the same ball was 143 ms. Clock offset was bounded between +52 and +150 ms. The run covers an awake service under these conditions. Earlier uncalibrated measurements are superseded.
 
-After enabling Gemini, a second public run also delivered 300/300 events. The 95th percentile was 282 ms, maximum 365 ms and maximum fan-out spread 317 ms. A fresh Chrome profile reloaded the public scorecard offline and reconnected.
+A two-process Redis run on localhost delivered 300/300 messages with an 11 ms maximum upper bound. A fresh Chrome profile reloaded the public scorecard offline and reconnected. The live service returned a Gemini-generated line, refused a weather question, rejected a fan simulation with 403 and blocked an abusive chat message with 422.
 
 ## AI usage log
 
