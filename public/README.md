@@ -1,0 +1,1 @@
+The browser entry point is `index.html`. `app.js` handles interaction and reconnects, `render.js` builds the views, `cricket.js` shares scoring rules with the server and `sw.js` caches the offline shell.
