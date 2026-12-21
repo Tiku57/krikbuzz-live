@@ -165,11 +165,17 @@ const questions = {
   fours: /^(how many (fours|boundaries)( so far)?|fours)$/,
   last: /^(what happened (on |in )?(the )?last (ball|delivery)|last ball)$/,
   target: /^(what is )?(the )?(target|required run rate|runs needed)$/,
-  striker: /^who (is )?(batting|on strike)( now)?$/,
+  pair: /^(who (is |are )?(currently )?(batting|at the crease)|who are (the )?(current )?(batters|batsmen)|what is (the )?(current )?batting pair)( right now| now| currently)?$/,
+  striker: /^who (is )?(currently )?on strike( right now| now| currently)?$/,
   best: /^(what (is|was) )?(the )?(most expensive|biggest|highest scoring) over( so far)?$/,
 }
 export function facts(balls) {
   const b = balls.at(-1)
+  // These are the post-delivery positions, even if a new batter has yet to face.
+  const lineup = teams[b.team]
+  const pair = [b.striker, b.partner].sort((a, b) => a - b)
+  const onStrike = lineup[b.striker] + ' is on strike.'
+  const breakMessage = 'The innings has ended. No one is batting right now.'
   const top = batting(balls).sort((a, b) => b.runs - a.runs)[0]
   const best = balls
     .filter((x) => x.overEnd || x.ended)
@@ -214,7 +220,12 @@ export function facts(balls) {
           (((b.target - b.runs) * 6) / (120 - b.legal)).toFixed(2) +
           ' per over.'
         : refusal,
-    striker: b.ended ? refusal : teams[b.team][b.striker] + ' is on strike.',
+    pair: b.ended
+      ? breakMessage
+      : pair.map((index) => lineup[index]).join(' and ') +
+        ' are batting. ' +
+        onStrike,
+    striker: b.ended ? breakMessage : onStrike,
     best: best
       ? best.team + ' scored ' + best.overRuns + ' in over ' + best.over + '.'
       : refusal,
@@ -227,10 +238,12 @@ export async function ask(question, balls) {
     .toLowerCase()
     .trim()
     .replace(/[?.!]+$/, '')
+    .trimEnd()
     .replace(/['’]s\b/g, ' is')
     .replace(/\s+/g, ' ')
   const exact = Object.keys(questions).find((k) => questions[k].test(q))
   const answers = facts(balls)
+  if (exact === 'pair' || exact === 'striker') return answers[exact]
   const player = batting(balls).find(
     (p) =>
       q === 'how many runs has ' + p.name.toLowerCase() + ' scored' ||
@@ -267,6 +280,7 @@ export async function ask(question, balls) {
     sixes: /sixes/,
     fours: /fours|boundaries/,
     target: /target|runs needed/,
+    pair: /at the crease|batting pair|who.*batting|current batters/,
     striker: /on strike/,
     best: /biggest over|most expensive over/,
   }
