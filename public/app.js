@@ -119,6 +119,7 @@ async function start() {
   clearTimeout(retry)
   try {
     state = await request('state')
+    $('privacy').hidden = !state.ai
     account()
     chat(state.messages)
     leaderboard()
@@ -228,7 +229,12 @@ function connect() {
       $('unread').hidden = !$('chat').hidden
     }
   }
-  socket.onclose = () => {
+  socket.onclose = (e) => {
+    if (e.code === 4001) {
+      status(false, 'Resyncing')
+      retry = setTimeout(start, 500)
+      return
+    }
     status(false, 'Reconnecting')
     retry = setTimeout(connect, backoff + Math.random() * 250)
     backoff = Math.min(8000, backoff * 2)

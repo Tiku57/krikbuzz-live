@@ -99,7 +99,7 @@ export function feed(state, view, count) {
     for (const b of balls.slice(-count).reverse()) {
       if (b.overEnd || b.ended)
         html += overRow(balls.filter((x) => samePick(x, b)))
-      html += `<article class="line"><time>${b.over - 1}.${b.ball}</time>${chip(b)}<div><strong>${b.bowler} to ${b.batter}</strong><p>${escapeText(b.commentary)}</p></div></article>`
+      html += `<article class="line"><time>${b.over - 1}.${b.ball}</time>${chip(b)}<div><strong>${b.bowler} to ${b.batter}</strong><p>${escapeText(b.commentary)}${b.ai ? ' <small class="active">✦ AI</small>' : ''}</p></div></article>`
     }
     if (balls.length > count)
       html +=
