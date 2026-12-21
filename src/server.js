@@ -220,7 +220,10 @@ export async function createApp({
       const post = req.method === 'POST'
       const send = (data) => json(res, data)
       if (get && !route.startsWith('/api/')) return asset(route, res)
-      if (get && route === '/api/health') return send({ status: 'ok' })
+      if (get && route === '/api/health') {
+        res.setHeader('X-Server-Time', String(Date.now()))
+        return send({ status: 'ok' })
+      }
       const token = req.headers.authorization?.match(
         /^Bearer ([a-f0-9]{64})$/,
       )?.[1]
