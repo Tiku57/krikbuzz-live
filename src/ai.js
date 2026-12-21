@@ -156,7 +156,7 @@ export async function liveCall(b) {
 export const refusal =
   'I can’t answer that from the recorded balls in this match.'
 const questions = {
-  top: /^(who (is|was) (the )?(top|highest|leading)( run)? scorer|who (has )?(scored|made) (the )?most runs|top scorer)( (so far|today|in (this|the) match))?$/,
+  top: /^(who (is|was) (the )?(top|highest|leading)( run)? scorer|who (has )?(scored|made) (the )?most runs|which batter leads (the )?run scoring|who leads (the )?run scoring|top scorer)( (so far|today|in (this|the) match))?$/,
   score:
     /^((what is )?(the )?(current |live )?(score|match score)( now| so far)?|how many runs( so far)?)$/,
   rate: /^(what is )?(the )?(current )?(run rate|crr)$/,

@@ -107,13 +107,31 @@ export async function createApp({
   if (!s.last() && !secondary) {
     for (let i = 0; i < seed; i++) s.tick()
   }
-  const vapid = process.env.VAPID_PUBLIC_KEY
-  if (vapid)
-    webpush.setVapidDetails(
-      process.env.VAPID_SUBJECT,
-      vapid,
-      process.env.VAPID_PRIVATE_KEY,
+  // Keep a single Web Push identity alongside this installation's subscriptions.
+  // An operator-supplied key pair takes precedence when migrating machines.
+  s.db.exec(
+    'CREATE TABLE IF NOT EXISTS push_identity(id INTEGER PRIMARY KEY, publicKey TEXT, privateKey TEXT)',
+  )
+  const identity = s.transaction(() => {
+    const current = s.sql('SELECT * FROM push_identity WHERE id=1').get()
+    if (current) return current
+    const pair = webpush.generateVAPIDKeys()
+    s.sql('INSERT INTO push_identity VALUES(1,?,?)').run(
+      pair.publicKey,
+      pair.privateKey,
     )
+    return pair
+  })
+  const vapid = process.env.VAPID_PUBLIC_KEY || identity.publicKey
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT ||
+      process.env.RENDER_EXTERNAL_URL ||
+      'https://github.com/Tiku57/krikbuzz-live',
+    vapid,
+    process.env.VAPID_PUBLIC_KEY
+      ? process.env.VAPID_PRIVATE_KEY
+      : identity.privateKey,
+  )
   const server = http.createServer(handler)
   const { publish, close } = hub(server, s, redis)
   let stopped = false
@@ -297,11 +315,23 @@ export async function createApp({
             /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com)\//.test(
               endpoint,
             ) &&
-            keys?.auth &&
-            keys?.p256dh,
+            endpoint.length < 2048 &&
+            typeof keys?.auth === 'string' &&
+            /^[A-Za-z0-9_-]{22}$/.test(keys.auth) &&
+            typeof keys?.p256dh === 'string' &&
+            /^[A-Za-z0-9_-]{87}$/.test(keys.p256dh),
           400,
           'Unsupported push subscription.',
         )
+        limit('push' + user.id, 10)
+        try {
+          // Build a local request without sending it to reject malformed keys now.
+          webpush.generateRequestDetails({ endpoint, keys }, 'Wicket!', {
+            TTL: 30,
+          })
+        } catch {
+          check(false, 400, 'Invalid browser keys.')
+        }
         if (input.remove)
           s.sql('DELETE FROM subscriptions WHERE endpoint=?').run(endpoint)
         else
