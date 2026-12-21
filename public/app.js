@@ -140,6 +140,30 @@ async function start() {
     retry = setTimeout(start, 2800)
   }
 }
+// A proxy can hide WebSocket close codes. Check whether this is the same
+// stream on reconnect. Never skip ahead on an ordinary network interruption.
+async function reconnect() {
+  clearTimeout(retry)
+  if (!state) return start()
+  const old = ws
+  try {
+    const fresh = await request('state')
+    if (ws !== old || connected) return
+    const cursor = latest()
+    const overlap = fresh.balls.find((b) => b.seq === cursor.seq)
+    if (
+      fresh.balls.at(-1).seq < cursor.seq ||
+      (overlap && overlap.time !== cursor.time)
+    ) {
+      selected = ''
+      toast('The demo restarted. Loading the new score.')
+      return start()
+    }
+  } catch {
+    /* The socket can still recover if a snapshot request fails. */
+  }
+  if (ws === old && !connected) connect()
+}
 function connect() {
   clearTimeout(retry)
   if (ws) {
@@ -153,9 +177,13 @@ function connect() {
   url.searchParams.set('since', latest().seq)
   const socket = new WebSocket(url)
   ws = socket
+  const handshake = setTimeout(() => {
+    if (socket === ws && !connected) socket.close()
+  }, 12000)
   let caught = 0
   socket.onmessage = (e) => {
     if (socket !== ws) return
+    clearTimeout(handshake)
     received = Date.now()
     const event = JSON.parse(e.data)
     if (event.type === 'ready') {
@@ -230,17 +258,25 @@ function connect() {
     }
   }
   socket.onclose = (e) => {
+    clearTimeout(handshake)
     if (e.code === 4001) {
       status(false, 'Resyncing')
       retry = setTimeout(start, 500)
       return
     }
     status(false, 'Reconnecting')
-    retry = setTimeout(connect, backoff + Math.random() * 250)
+    retry = setTimeout(reconnect, backoff + Math.random() * 250)
     backoff = Math.min(8000, backoff * 2)
   }
 }
-window.addEventListener('online', () => (state ? connect() : start()))
+window.addEventListener('online', reconnect)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !state) return
+  if (!connected || Date.now() - received > 10000) {
+    status(false, 'Reconnecting')
+    reconnect()
+  }
+})
 window.addEventListener('offline', () => {
   status(false, 'Offline')
   ws?.close()
@@ -248,7 +284,7 @@ window.addEventListener('offline', () => {
 setInterval(() => {
   if (connected && Date.now() - received > 10000) {
     status(false, 'Reconnecting')
-    connect()
+    reconnect()
   }
 }, 3000)
 function auth(signup = false) {
