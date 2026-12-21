@@ -10,6 +10,28 @@ async function get(part) {
   assert.ok(res.ok)
   return res.json()
 }
+// A server timestamp must fall between client send and receive. Intersect
+// several samples to bound clock skew without assuming symmetric travel time.
+async function clockBounds() {
+  let lower = -Infinity,
+    upper = Infinity
+  for (let i = 0; i < 5; i++) {
+    const before = Date.now()
+    const r = await fetch(hosts[0] + '/api/health', { cache: 'no-store' })
+    const after = Date.now()
+    assert.ok(
+      r.ok && r.headers.has('x-server-time'),
+      'Need a Krikbuzz server with clock headers',
+    )
+    const stamp = Number(r.headers.get('x-server-time'))
+    await r.text()
+    lower = Math.max(lower, stamp - after - 1)
+    upper = Math.min(upper, stamp - before + 1)
+  }
+  assert.ok(lower <= upper, 'Clock stepped during calibration')
+  return { lower, upper }
+}
+const prior = await clockBounds()
 const { balls } = await get('state')
 const start = balls.at(-1).seq
 const times = []
@@ -66,16 +88,21 @@ try {
     ...[...arrivals.values()].map((a) => Math.max(...a) - Math.min(...a)),
   )
   times.sort((a, b) => a - b)
+  const after = await clockBounds()
+  const ceiling = Math.max(prior.upper, after.upper)
+  const floor = Math.min(prior.lower, after.lower)
+  assert.ok(times[0] + ceiling >= 0, 'Clocks changed during the test')
   console.log({
     clients: 50,
     deliveries: times.length,
     missedAndReplayed: snapshot.balls.length,
-    p95ms: times[284],
-    maxMs: times.at(-1),
+    clockOffsetRangeMs: [floor, ceiling],
+    p95UpperBoundMs: times[284] + ceiling,
+    maxUpperBoundMs: times.at(-1) + ceiling,
     maxFanoutSpreadMs: spread,
   })
   assert.ok(
-    times.at(-1) < 1000 && times[0] >= -10,
+    times.at(-1) + ceiling < 1000,
     'Check latency and host clock synchronization.',
   )
 } finally {
