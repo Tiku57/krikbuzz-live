@@ -33,7 +33,7 @@ See [the environment template](.env.example). Keep the real file out of Git.
 | GEMINI_API_KEY | Preferred option. Use a dedicated free-tier project in [Google AI Studio](https://aistudio.google.com/apikey). This selects gemini-3.1-flash-lite through Google’s OpenAI compatibility endpoint and overrides the generic settings. |
 | AI_BASE_URL, AI_MODEL, AI_API_KEY | An OpenAI-compatible chat completions endpoint ending in /v1, a model that accepts temperature and max_tokens, and its private key. Use a provider budget cap. Validated anonymous calls are reused per delivery outcome for the process lifetime. Questions, moderation and summaries still use quota. A 429 pauses generation for one minute. |
 | REDIS_URL, HUB_ONLY | Optional shared Redis channel for two processes on the same machine. Only the primary runs the timer. |
-| VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT | Optional Web Push key pair and contact URI. Generate a key pair privately with the web-push package. Use HTTPS. |
+| VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT | Optional overrides for the Web Push key pair and contact URI. By default the server creates a key pair in the local database on first boot. Use HTTPS. |
 
 ### Feature status
 
@@ -45,7 +45,7 @@ See [the environment template](.env.example). Keep the real file out of Git.
 | Predictions | One-based next over, one pick per fan, instant lock on the first delivery including extras. The live table awards 10, 3 or 0 and accumulates across games. |
 | Chat | Live messages and five attempts per sliding ten seconds. A local blocklist runs first. With a key, a model checks remaining messages and outages return 503. |
 | AI | Constrained commentary, question routing and three innings highlights. Mock-provider tests cover response validation. Without a key, deterministic commentary, known questions, local blocklist and statistical highlights remain available. That mode does not provide live model inference. |
-| Bonuses | Offline scorecard and reconnect tested in Chrome. Voice requires browser speech recognition and microphone consent. Wicket notifications use in-tab alerts by default. With VAPID, sign in before enabling alerts for background push. Real-device voice and remote push require separate checks. |
+| Bonuses | Offline scorecard and reconnect tested in Chrome. Voice requires browser speech recognition and microphone consent. Wicket notifications use in-tab alerts by default. Sign in before enabling alerts for background push. If the database resets on a free host, switch alerts off and on again. Real-device voice and remote push require separate checks. |
 
 ## Verification
 
@@ -68,6 +68,8 @@ Open a clean browser window, verify a new ball within three seconds, and sign up
 ## Measured replay and delivery
 
 21 December 2026, one 50-client run against the Singapore preview, from one client machine. All 300 expected events arrived. The 95th percentile was 92 ms, the maximum was 384 ms and the largest within-ball delivery spread was 336 ms. A separate reconnect recovered both missed deliveries. This sample measures an awake instance and does not guarantee cold-start time or latency worldwide.
+
+After enabling Gemini, a second public run also delivered 300/300 events. The 95th percentile was 282 ms, maximum 365 ms and maximum fan-out spread 317 ms. A fresh Chrome profile reloaded the public scorecard offline and reconnected.
 
 ## AI usage log
 
