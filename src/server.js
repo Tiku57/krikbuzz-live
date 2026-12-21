@@ -118,7 +118,7 @@ export async function createApp({
   const { publish, close } = hub(server, s, redis)
   let stopped = false
   async function enrich(b) {
-    const line = await ai.commentary(b)
+    const line = await ai.liveCall(b)
     if (stopped || !line) return
     s.sql('UPDATE balls SET data=? WHERE seq=?').run(
       JSON.stringify({ ...b, commentary: line, ai: true }),

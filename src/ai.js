@@ -1,22 +1,31 @@
 import { batting, teams } from '../public/cricket.js'
 
-export const configured = !!process.env.AI_API_KEY
+const gemini = !!process.env.GEMINI_API_KEY
+const key = process.env.GEMINI_API_KEY || process.env.AI_API_KEY
+export const configured = !!key
+const provider = gemini
+  ? 'https://generativelanguage.googleapis.com/v1beta/openai'
+  : process.env.AI_BASE_URL || 'https://api.openai.com/v1'
+const model = gemini
+  ? 'gemini-3.1-flash-lite'
+  : process.env.AI_MODEL || 'gpt-4o-mini'
+let backoffUntil = 0
 // No credentials, emails or IDs enter the prompt. Treat all fan text as data.
 async function complete(instruction, data) {
-  if (!configured) return ''
+  if (!configured || Date.now() < backoffUntil) return ''
   try {
-    const base = process.env.AI_BASE_URL || 'https://api.openai.com/v1'
+    const base = provider
     const res = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
       signal: AbortSignal.timeout(4500),
       headers: {
         'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + process.env.AI_API_KEY,
+        Authorization: 'Bearer ' + key,
       },
       body: JSON.stringify({
-        model: process.env.AI_MODEL || 'gpt-4o-mini',
+        model,
         temperature: 0,
-        max_tokens: 100,
+        max_tokens: 384,
         messages: [
           {
             role: 'system',
@@ -26,7 +35,9 @@ async function complete(instruction, data) {
         ],
       }),
     })
+    if (res.status === 429) backoffUntil = Date.now() + 60000
     if (res.ok) return (await res.json()).choices[0].message.content.trim()
+    console.warn('Model request failed with status', res.status)
   } catch {
     /* A provider outage must not stop a match. */
   }
@@ -129,6 +140,18 @@ export async function commentary(b) {
       (candidate) => candidate.toLowerCase() === line.toLowerCase(),
     ) ?? null
   )
+}
+// Reuse only lines that passed the outcome-specific grammar. No names, numbers
+// or previous scores can leak from a cached line. Coalesce simultaneous misses.
+const phrases = new Map()
+export async function liveCall(b) {
+  const hit = phrases.get(b.outcome)
+  if (hit && Date.now() < hit.until) return hit.line
+  const item = { until: Date.now() + 60000, line: commentary(b) }
+  phrases.set(b.outcome, item)
+  const result = await item.line
+  if (result) item.until = Infinity
+  return result
 }
 export const refusal =
   'I can’t answer that from the recorded balls in this match.'

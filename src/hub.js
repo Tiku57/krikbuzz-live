@@ -63,12 +63,12 @@ export function hub(server, store, redisUrl) {
     if (
       url.pathname !== '/ws' ||
       url.searchParams.get('matchId') !== 'demo' ||
-      (since !== null && !/^\d+$/.test(since)) ||
-      Number(since) > max
+      (since !== null && !/^\d+$/.test(since))
     )
       return socket.destroy()
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.on('error', () => ws.terminate())
+      if (Number(since) > max) return ws.close(4001, 'Reset stream cursor')
       ws.on('pong', () => (ws.alive = true))
       ws.alive = true
       ws.cursor = since === null ? max : Number(since)
