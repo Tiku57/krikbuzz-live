@@ -113,3 +113,34 @@ test(
     ws.close()
   },
 )
+test('only a browser public key is exposed, invalid subscriptions fail before delivery', async (t) => {
+  const { call, s, signup } = await setup(t)
+  const { token } = await signup()
+  const state = await call('/state')
+  assert.equal(state.vapid.length, 87)
+  const identity = s.sql('SELECT * FROM push_identity').get()
+  assert.equal(JSON.stringify(state).includes(identity.privateKey), false)
+  const invalid = {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/example',
+    keys: { auth: 'invalid', p256dh: 'invalid' },
+  }
+  await call('/push', invalid, token, 400)
+  const { createECDH, randomBytes } = await import('node:crypto')
+  const keys = {
+    auth: randomBytes(16).toString('base64url'),
+    p256dh: createECDH('prime256v1').generateKeys().toString('base64url'),
+  }
+  const subscription = { ...invalid, keys }
+  await call('/push', subscription, token)
+  assert.equal(s.sql('SELECT count(*) AS n FROM subscriptions').get().n, 1)
+  await call('/push', { ...subscription, remove: true }, token)
+  assert.equal(s.sql('SELECT count(*) AS n FROM subscriptions').get().n, 0)
+  assert.match(
+    (
+      await call('/ask', {
+        question: 'Which batter leads the run scoring so far?',
+      })
+    ).answer,
+    /leads with/,
+  )
+})
