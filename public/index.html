@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#141239" />
+    <title>Krikbuzz Live · India vs Australia</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="preload" as="image" href="/batter.jpg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap head">
+        <a class="brand" href="/"
+          ><img src="/mark.svg" alt="" width="35" height="35" />Krikbuzz<span
+            >Live</span
+          ></a
+        >
+        <nav aria-label="Main">
+          <button class="current" data-action="home">
+            <i data-i="radio"></i>Match centre</button
+          ><button data-action="board">
+            <i data-i="trophy"></i>Leaderboard
+          </button>
+        </nav>
+        <div class="tools">
+          <span id="status" role="status">Connecting</span
+          ><button
+            id="alerts"
+            class="iconbtn"
+            data-action="alerts"
+            aria-label="Wicket alerts"
+            title="Wicket alerts"
+          >
+            <i data-i="bell"></i></button
+          ><button class="primary" data-action="account" id="account">
+            Sign in
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="match" aria-label="Match centre">
+        <article id="hero" aria-label="Live score">
+          <div class="meta">
+            <strong id="live">LIVE</strong><span>T20</span><b>·</b
+            ><span id="innings">1st innings</span>
+          </div>
+          <h1>
+            <img src="/ind.svg" alt="" />India <small>vs</small
+            ><img src="/aus.svg" alt="" />Australia
+          </h1>
+          <div class="score" aria-live="off">
+            <span id="team">IND</span><strong id="score">–/–</strong
+            ><span id="overs">– ov</span>
+          </div>
+          <div id="rates">Loading match…</div>
+          <div id="recent">
+            <span>This over</span>
+            <div id="dots"></div>
+          </div>
+        </article>
+        <div id="notice" role="status" hidden></div>
+        <div class="card" id="feed">
+          <div class="tabs" aria-label="Match views">
+            <button data-view="commentary" class="active">Commentary</button
+            ><button data-view="scorecard">Scorecard</button
+            ><button data-view="overs">Overs</button>
+          </div>
+          <div id="feedContent">
+            <p class="empty">Waiting for the live feed…</p>
+          </div>
+        </div>
+      </section>
+      <aside>
+        <section class="card" id="predict">
+          <div class="title">
+            <i data-i="target"></i>
+            <h2>Predict the over</h2>
+            <button
+              class="iconbtn"
+              data-action="rules"
+              aria-label="Scoring rules"
+            >
+              <i data-i="info"></i></button
+            ><span id="reward"><i data-i="zap"></i>+10 pts</span>
+          </div>
+          <p id="prompt">Loading next over…</p>
+          <div id="buckets">
+            <button data-bucket="0-5">0–5</button
+            ><button data-bucket="6-10">6–10</button
+            ><button data-bucket="11+">11+</button>
+          </div>
+          <button id="lock" data-action="lock" class="primary" disabled>
+            <i data-i="lock-keyhole"></i>Lock prediction
+          </button>
+          <div id="settled" hidden></div>
+        </section>
+        <section class="card" id="social">
+          <div class="tabs">
+            <button class="active" data-social="ask">
+              <i data-i="sparkles"></i>Ask the match</button
+            ><button data-social="chat">
+              <i data-i="messages-square"></i>Fan chat<span
+                id="unread"
+                hidden
+              ></span>
+            </button>
+          </div>
+          <div id="ask">
+            <div class="socialbody">
+              <div id="intro">
+                <strong>What would you like to know?</strong>
+                <p>Answers from this match’s ball-by-ball data.</p>
+              </div>
+              <div id="answers" role="log" hidden></div>
+              <div id="suggestions">
+                <button>Who is the top scorer?</button
+                ><button>How many sixes so far?</button
+                ><button>What’s the run rate?</button>
+              </div>
+            </div>
+            <form id="askform">
+              <input
+                id="question"
+                aria-label="Ask the match"
+                required
+                maxlength="250"
+                placeholder="Ask a question…"
+                autocomplete="off"
+              /><button
+                type="button"
+                class="iconbtn"
+                data-action="voice"
+                aria-label="Ask by voice"
+              >
+                <i data-i="mic"></i></button
+              ><button class="primary" aria-label="Ask">
+                <i data-i="send"></i>
+              </button>
+            </form>
+          </div>
+          <div id="chat" hidden>
+            <div id="messages" role="log"></div>
+            <form id="chatform">
+              <input
+                id="text"
+                maxlength="280"
+                required
+                aria-label="Chat message"
+                placeholder="Join the conversation…"
+                autocomplete="off"
+              /><button class="primary" aria-label="Send">
+                <i data-i="send"></i>
+              </button>
+            </form>
+          </div>
+        </section>
+        <section id="ranks" class="card">
+          <div class="title">
+            <i data-i="trophy"></i>
+            <h2>Leaderboard</h2>
+            <button class="link" data-action="board">
+              View all<i data-i="chevron-right"></i>
+            </button>
+          </div>
+          <div id="leaders"></div>
+        </section>
+      </aside>
+    </main>
+    <nav id="mobile" aria-label="Match navigation">
+      <button class="active" data-action="home">
+        <i data-i="radio"></i>Match</button
+      ><button data-action="predict"><i data-i="target"></i>Predict</button
+      ><button data-action="ask"><i data-i="sparkles"></i>Ask</button
+      ><button data-action="chat"><i data-i="messages-square"></i>Chat</button
+      ><button data-action="board"><i data-i="trophy"></i>Ranks</button>
+    </nav>
+    <dialog aria-labelledby="modalTitle">
+      <button class="iconbtn" data-action="close" aria-label="Close">
+        <i data-i="x"></i>
+      </button>
+      <h2 id="modalTitle"></h2>
+      <div id="modalBody"></div>
+    </dialog>
+    <div id="toast" hidden role="status"></div>
+  </body>
+</html>
