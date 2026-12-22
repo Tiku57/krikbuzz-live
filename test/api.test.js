@@ -1,3 +1,4 @@
+import './local-env.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -55,7 +56,7 @@ test('contract: health, auth, server roles, history, logout', async (t) => {
   await call('auth/logout', {}, token)
   await call('/chat', { text: 'hi' }, token, 401)
 })
-test('one prediction wins a race, locks, then settles exactly once', async (t) => {
+test('one prediction locks and settles exactly once', async (t) => {
   const { tick, call, signup } = await setup(t)
   const { token } = await signup()
   const pick = { innings: 1, over: 2, bucket: '6-10' }
@@ -186,3 +187,113 @@ test('only a browser public key is exposed, invalid subscriptions fail before de
     /leads with/,
   )
 })
+
+test('empty stream and malformed predictions preserve the response contract', async (t) => {
+  const { call, signup, tick } = await setup(t, 0)
+  assert.deepEqual(await call('/ask', { question: 'Who is bowling?' }), {
+    answer: refusal,
+    seq: 0,
+  })
+  const { token } = await signup()
+  tick('Wd')
+  for (const pick of [
+    { innings: '1', over: 2 },
+    { innings: 1 },
+    { innings: 1, over: 2.5 },
+  ]) {
+    await call('/predictions', { ...pick, bucket: '0-5' }, token, 400)
+  }
+  await call('/predictions', { innings: 1, over: 1, bucket: '0-5' }, token, 409)
+})
+
+test('concurrent picks have one winner and an opening wide closes the over atomically', async (t) => {
+  const { url, signup, call, tick, s, account } = await setup(t, 0)
+  const { token } = await signup()
+  const second = await call('auth/signup', {
+    ...account,
+    email: 'other@example.test',
+  })
+  for (let i = 0; i < 6; i++) tick('1')
+  const send = async (token) => {
+    const r = await fetch(url + '/api/matches/demo/predictions', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ innings: 1, over: 2, bucket: '6-10' }),
+    })
+    await r.json()
+    return r.status
+  }
+  const race = (token) =>
+    Promise.all(Array.from({ length: 8 }, () => send(token)))
+  assert.deepEqual(
+    (await race(token)).sort(),
+    [200, 409, 409, 409, 409, 409, 409, 409],
+  )
+  // The boundary can win or lose this race. Check the committed row against
+  // the successful responses, then prove that a new fan is locked out.
+  const during = race(second.token)
+  await new Promise((resolve) =>
+    setImmediate(() => {
+      tick('Wd')
+      resolve()
+    }),
+  )
+  const results = await during
+  assert.ok(results.every((status) => status === 200 || status === 409))
+  const wins = results.filter((x) => x === 200).length
+  assert.ok(wins <= 1)
+  assert.equal(s.sql('SELECT COUNT(*) AS n FROM picks').get().n, 1 + wins)
+  const third = await call('auth/signup', {
+    ...account,
+    email: 'late@example.test',
+  })
+  assert.deepEqual(await race(third.token), Array(8).fill(409))
+  for (let i = 0; i < 6; i++) tick('0')
+  for (const row of (await call('/leaderboard')).leaderboard)
+    assert.equal(row.points, 3)
+})
+
+test(
+  'a live peer keeps receiving while a second socket replays 1024 deliveries',
+  { timeout: 8000 },
+  async (t) => {
+    const { url, tick, s } = await setup(t, 1024)
+    const base = url.replace('http', 'ws') + '/ws?matchId=demo&since='
+    const live = new WebSocket(base + 1024)
+    t.after(() => live.terminate())
+    assert.equal(JSON.parse((await once(live, 'message'))[0]).type, 'ready')
+    const events = []
+    live.on('message', (raw) => {
+      const b = JSON.parse(raw)
+      if (b.type === 'ball') events.push(b.seq)
+    })
+    // Inject a real delivery between batches while the replaying socket is excluded.
+    const since = s.since
+    t.mock.method(s, 'since', (cursor, size) => {
+      const batch = since(cursor, size)
+      if (cursor === 128) tick('1')
+      return batch
+    })
+    const replay = new WebSocket(base + 0)
+    t.after(() => replay.terminate())
+    const received = []
+    await new Promise((resolve, reject) => {
+      replay.on('error', reject)
+      replay.on('message', (raw) => {
+        const b = JSON.parse(raw)
+        if (b.type === 'ready') tick('2')
+        if (b.type === 'ball') received.push(b.seq)
+        if (b.type === 'ball' && b.seq === 1026) resolve()
+      })
+    })
+    if (events.length !== 2) await once(live, 'message')
+    assert.deepEqual(events, [1025, 1026])
+    assert.deepEqual(
+      received,
+      Array.from({ length: 1026 }, (_, i) => i + 1),
+    )
+  },
+)

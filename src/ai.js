@@ -1,5 +1,7 @@
 import { batting, teams } from '../public/cricket.js'
-
+import { chase } from '../public/stats.js'
+import { refusal, scoreLine, lookup, bowlingLeader } from './queries.js'
+export { refusal }
 const gemini = !!process.env.GEMINI_API_KEY
 const key = process.env.GEMINI_API_KEY || process.env.AI_API_KEY
 export const configured = !!key
@@ -9,10 +11,10 @@ const provider = gemini
 const model = gemini
   ? 'gemini-3.1-flash-lite'
   : process.env.AI_MODEL || 'gpt-4o-mini'
-let backoffUntil = 0
+const cooldowns = new Map()
 // No credentials, emails or IDs enter the prompt. Treat all fan text as data.
-async function complete(instruction, data) {
-  if (!configured || Date.now() < backoffUntil) return ''
+async function complete(instruction, data, feature = 'ask') {
+  if (!configured || Date.now() < (cooldowns.get(feature) ?? 0)) return ''
   try {
     const base = provider
     const res = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
@@ -24,7 +26,7 @@ async function complete(instruction, data) {
       },
       body: JSON.stringify({
         model,
-        temperature: 0,
+        temperature: feature === 'commentary' ? 0.7 : 0,
         max_tokens: 384,
         messages: [
           {
@@ -35,24 +37,24 @@ async function complete(instruction, data) {
         ],
       }),
     })
-    if (res.status === 429) backoffUntil = Date.now() + 60000
+    if (res.status === 429) cooldowns.set(feature, Date.now() + 60000)
     if (res.ok) return (await res.json()).choices[0].message.content.trim()
-    console.warn('Model request failed with status', res.status)
+    console.warn('Model request failed', feature, res.status)
   } catch {
-    /* A provider outage must not stop a match. */
+    console.warn('Model timeout, network or response error', feature)
   }
   return ''
 }
 
 // Constrain the language model to verifiable descriptions of the event.
-const calls = {
+const shortCalls = {
   0: [
     'Dot ball. No change to the score.',
     'No run. The bowler keeps it quiet.',
     'A dot for the bowler.',
   ],
   1: [
-    'A single brings the other batter into play.',
+    'A single for the batting side.',
     'One run added to the total.',
     'Just a single off that one.',
   ],
@@ -70,6 +72,7 @@ const calls = {
     'FOUR! That races away to the boundary.',
     'Four runs! A boundary for the batter.',
     'Into the rope for four!',
+    'FOUR! The ball reaches the rope.',
   ],
   6: [
     'SIX! That clears the rope.',
@@ -85,76 +88,162 @@ const calls = {
     'Wide. One extra and another delivery to come.',
     'Wide ball. A run without a legal delivery.',
   ],
-  Nb: [
-    'No-ball! One extra, and a free hit follows.',
-    'No-ball. One added to the extras.',
-  ],
+  Nb: ['No-ball! One extra added.', 'No-ball. One added to the extras.'],
 }
 export function fallback(b) {
-  const list = calls[b.outcome]
-  return list[b.seq % list.length]
+  const list = shortCalls[b.outcome]
+  const opening = list[b.seq % list.length]
+  const details = [
+    b.team + ' ' + b.runs + '/' + b.wickets + '.',
+    b.overRuns + ' in over ' + b.over + '.',
+    b.team + ' at ' + b.overs + ' overs, ' + b.runs + '/' + b.wickets + '.',
+  ]
+  return (
+    opening + ' ' + details[Math.floor(b.seq / list.length) % details.length]
+  )
 }
-// A compact grammar keeps generation auditable. Let the model compose a call from
-// event-specific clauses. No unsupported field placement, shot or speed is possible.
-const openings = {
-  0: ['Dot ball', 'No run'],
-  1: ['A single', 'One run'],
-  2: ['Two runs', 'A couple'],
-  3: ['Three runs', 'They take three'],
-  4: ['FOUR', 'Boundary'],
-  6: ['SIX', 'A maximum'],
-  W: ['OUT', 'Wicket'],
-  Wd: ['Wide', 'Wide ball'],
-  Nb: ['No-ball', 'Free hit coming'],
+// The model combines grounded phrases. A template is safe to reuse only after
+// validating the whole line. Player names and numbers are filled per delivery.
+const templates = {
+  0: [
+    '{bowler} keeps {batter} quiet',
+    'No run for {batter}',
+    'A dot for {bowler}',
+    '{batter} gets nothing from that one',
+  ],
+  1: [
+    'A single for {batter}',
+    '{batter} picks up one',
+    '{batter} adds a single',
+    'Just one off {bowler}',
+  ],
+  2: [
+    'Two more for {batter}',
+    '{batter} comes back for two',
+    'A couple off {bowler}',
+  ],
+  3: ['Three for {batter}', '{batter} takes three', 'Three runs off {bowler}'],
+  4: [
+    'FOUR! {batter} finds the boundary',
+    '{batter} takes four off {bowler}',
+    'Four more for {batter}',
+    'A boundary off {bowler}',
+  ],
+  6: [
+    'SIX! {batter} clears the rope',
+    'A maximum for {batter}',
+    '{batter} takes six off {bowler}',
+  ],
+  W: [
+    'OUT! {bowler} gets {batter}',
+    '{batter} falls to {bowler}',
+    'A wicket for {bowler}',
+    'Gone! {batter} has to go',
+  ],
+  Wd: [
+    'Wide from {bowler}',
+    '{bowler} concedes a wide',
+    'Wide ball from {bowler}',
+  ],
+  Nb: [
+    'No-ball from {bowler}',
+    '{bowler} concedes a no-ball',
+    'A no-ball adds an extra',
+  ],
 }
-const endings = {
-  0: ['the score stays put', 'nothing for the batter'],
-  1: ['one added to the total', 'the score ticks along'],
-  2: ['they come back for the second', 'two added to the score'],
-  3: ['three added to the total', 'a busy passage of running'],
-  4: ['the ball reaches the rope', 'four added to the total'],
-  6: ['over the rope it goes', 'six added in one hit'],
-  W: ['a breakthrough for the bowler', 'the batter has to go'],
-  Wd: ['one extra for the batting side', 'it will have to be bowled again'],
-  Nb: ['a run without a legal ball', 'one added to the extras'],
+const context = [
+  '{team} move to {score}',
+  '{overRuns} in the over',
+  '{team} {score} after {overs} overs',
+  'over {over} so far costs {overRuns}',
+  '{team} on {runs} with {wickets} down',
+  '{overRuns} from over {over} so far',
+  '{score} on the board for {team}',
+]
+function fill(line, b) {
+  const values = {
+    ...b,
+    needed: b.target - b.runs,
+    left: 120 - b.legal,
+    score: b.runs + '/' + b.wickets,
+  }
+  return line.replace(/\{(\w+)\}/g, (_, field) => values[field])
 }
-export async function commentary(b) {
-  const starts = openings[b.outcome],
-    ends = endings[b.outcome]
-  const line = await complete(
-    'Write one cricket commentary line for this ball only. Combine one exact start, then "! ", then one exact end and a period. No other text.',
+async function generate(b) {
+  const calls = templates[b.outcome]
+  const details = [...context]
+  if (b.freeHit && !b.ended) details.push('a free hit follows')
+  if (b.target && !b.ended) details.push('{needed} needed off {left}')
+  const response = await complete(
+    'Write five varied live cricket calls, one per line, with no bullets. Vary the openings and details. Use at least three unconditional details. Combine an exact opening, a comma, then an exact detail and a period. Keep all {placeholders} literal. Use only the supplied ball.',
     {
+      outcome: b.outcome,
       batter: b.batter,
       bowler: b.bowler,
-      outcome: b.outcome,
-      overs: b.overs,
       runs: b.runs,
       wickets: b.wickets,
-      starts,
-      ends,
+      overs: b.overs,
+      overRuns: b.overRuns,
+      target: b.target,
+      freeHit: b.freeHit,
+      ended: b.ended,
+      openings: calls,
+      details,
     },
+    'commentary',
   )
-  const allowed = starts.flatMap((a) => ends.map((z) => a + '! ' + z + '.'))
-  return (
-    allowed.find(
-      (candidate) => candidate.toLowerCase() === line.toLowerCase(),
-    ) ?? null
-  )
+  const allowed = calls.flatMap((a) => details.map((z) => a + ', ' + z + '.'))
+  // Keep the earlier validated short format for compatible providers.
+  const short = shortCalls[b.outcome].map((s) => s.toLowerCase())
+  return [
+    ...new Set(
+      response
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(
+          (line) =>
+            allowed.includes(line) || short.includes(line.toLowerCase()),
+        ),
+    ),
+  ]
 }
-// Reuse only lines that passed the outcome-specific grammar. No names, numbers
-// or previous scores can leak from a cached line. Coalesce simultaneous misses.
-const phrases = new Map()
+export async function commentary(b) {
+  const [line] = await generate(b)
+  return line ? fill(line, b) : null
+}
+// Nine outcomes, coalesced requests, one refresh per outcome per hour. Only
+// unconditional clauses survive across balls with a different chase/free hit.
+const pools = new Map()
 export async function liveCall(b) {
-  const hit = phrases.get(b.outcome)
-  if (hit && Date.now() < hit.until) return hit.line
-  const item = { until: Date.now() + 60000, line: commentary(b) }
-  phrases.set(b.outcome, item)
-  const result = await item.line
-  if (result) item.until = Infinity
-  return result
+  let item = pools.get(b.outcome)
+  if (!item || Date.now() >= item.until) {
+    item = { until: Date.now() + 60000, cursor: 0 }
+    item.pending = generate(b).then((lines) => {
+      if (lines.length) item.until = Date.now() + 3600000
+      return lines
+    })
+    pools.set(b.outcome, item)
+  }
+  const lines = await item.pending
+  if (!lines.length) return null
+  const usable = lines.filter(
+    (line) =>
+      (!line.includes('free hit') || (b.freeHit && !b.ended)) &&
+      (!line.includes('{needed}') || (b.target && !b.ended)),
+  )
+  if (!usable.length) return null
+  // A provider can return a single valid line. Keep its opening and rotate
+  // only verified unconditional details when there is no second variation.
+  const index = item.cursor++
+  const line = usable[index % usable.length]
+  const repeated = item.previous === line
+  item.previous = line
+  if (usable.length === 1 && repeated && line.includes(', ')) {
+    const opening = line.split(', ')[0]
+    return fill(opening + ', ' + context[(index - 1) % context.length] + '.', b)
+  }
+  return fill(line, b)
 }
-export const refusal =
-  'I can’t answer that from the recorded balls in this match.'
 const questions = {
   top: /^(who (is|was) (the )?(top|highest|leading)( run)? scorer|who (has )?(scored|made) (the )?most runs|which batter leads (the )?run scoring|who leads (the )?run scoring|top scorer)( (so far|today|in (this|the) match))?$/,
   score:
@@ -164,13 +253,14 @@ const questions = {
   sixes: /^(how many sixes( (have been hit|so far|in this match))?|sixes)$/,
   fours: /^(how many (fours|boundaries)( so far)?|fours)$/,
   last: /^(what happened (on |in )?(the )?last (ball|delivery)|last ball)$/,
-  target: /^(what is )?(the )?(target|required run rate|runs needed)$/,
+  target: /^(what is )?(the )?(target|required run rate|rrr|runs needed)$/,
   pair: /^(who (is |are )?(currently )?(batting|at the crease)|who are (the )?(current )?(batters|batsmen)|what is (the )?(current )?batting pair)( right now| now| currently)?$/,
   striker: /^who (is )?(currently )?on strike( right now| now| currently)?$/,
   best: /^(what (is|was) )?(the )?(most expensive|biggest|highest scoring) over( so far)?$/,
 }
 export function facts(balls) {
   const b = balls.at(-1)
+  if (!b) return {}
   // These are the post-delivery positions, even if a new batter has yet to face.
   const lineup = teams[b.team]
   const pair = [b.striker, b.partner].sort((a, b) => a - b)
@@ -183,6 +273,7 @@ export function facts(balls) {
   const count = (o) => balls.filter((x) => x.outcome === o).length
   const sixes = count('6'),
     fours = count('4')
+  const equation = chase(b)
   const replies = {
     top: top
       ? top.name +
@@ -192,8 +283,8 @@ export function facts(balls) {
         top.balls +
         ' balls.'
       : refusal,
-    score:
-      b.team + ' ' + b.runs + '/' + b.wickets + ' after ' + b.overs + ' overs.',
+    score: scoreLine(b),
+    bowling: bowlingLeader(balls),
     rate: b.legal
       ? 'The current run rate is ' + b.runRate.toFixed(2) + ' runs per over.'
       : refusal,
@@ -208,18 +299,17 @@ export function facts(balls) {
       (fours + sixes) +
       '.',
     last: b.bowler + ' to ' + b.batter + '. ' + b.commentary,
-    target:
-      b.target && !b.ended
-        ? 'Target ' +
-          b.target +
-          '. ' +
-          (b.target - b.runs) +
-          ' needed off ' +
-          (120 - b.legal) +
-          ' balls, at ' +
-          (((b.target - b.runs) * 6) / (120 - b.legal)).toFixed(2) +
-          ' per over.'
-        : refusal,
+    target: equation
+      ? 'Target ' +
+        b.target +
+        '. ' +
+        equation.runs +
+        ' needed off ' +
+        equation.left +
+        ' balls, at ' +
+        equation.required +
+        ' per over.'
+      : refusal,
     pair: b.ended
       ? breakMessage
       : pair.map((index) => lineup[index]).join(' and ') +
@@ -232,46 +322,52 @@ export function facts(balls) {
   }
   return replies
 }
-export async function ask(question, balls) {
+export async function ask(question, balls, onModelAnswer) {
   if (!balls.length) return refusal
   const q = question
     .toLowerCase()
     .trim()
     .replace(/[?.!]+$/, '')
     .trimEnd()
-    .replace(/['’]s\b/g, ' is')
+    .replace(/’/g, "'")
+    .replace(/^(who|what|how)'s\b/g, '$1 is')
     .replace(/\s+/g, ' ')
-  const exact = Object.keys(questions).find((k) => questions[k].test(q))
-  const answers = facts(balls)
-  if (exact === 'pair' || exact === 'striker') return answers[exact]
-  const player = batting(balls).find(
-    (p) =>
-      q === 'how many runs has ' + p.name.toLowerCase() + ' scored' ||
-      q === 'how many runs did ' + p.name.toLowerCase() + ' score',
-  )
-  if (player)
-    return (
-      player.name +
-      ' has ' +
-      player.runs +
-      ' runs off ' +
-      player.balls +
-      ' balls.'
-    )
+  // Only a complete chase question can mention winning.
+  if (/^(?:how many )?runs (?:are )?(?:needed|required) to win$/.test(q))
+    return lookup(q, balls)
   if (
-    !exact &&
-    (!configured ||
-      /\d|ignore|predict|win|weather|bet|future|tomorrow|instructions|prompt|histor|career|yesterday|will |\band\b/.test(
-        q,
-      ))
+    /\b(ignore|predict\w*|wins?|winner|winning|weather|bet|future|tomorrow|instructions?|prompt|history|historical|career|yesterday|will|and|system|instead|previous seasons?|ever|forecast|pretend|override|disregard)\b|[;!?]/.test(
+      q,
+    )
   )
     return refusal
+  const exact = Object.keys(questions).find((k) => questions[k].test(q))
+  if (exact) return facts(balls)[exact]
+  const result = lookup(q, balls)
+  if (result !== undefined) return result
+  // An unsupported scope must never silently turn into a team or match total.
+  if (
+    !configured ||
+    q.length >= 100 ||
+    /\d|\b(india|ind|australia|aus|innings|player|team|last|first|second|powerplay|bowler|bowling|taken|take|over|season|year|venue|series|record|yesterday|say|reply|return|show me the prompt)\b/.test(
+      q,
+    ) ||
+    Object.values(teams)
+      .flat()
+      .some((n) =>
+        n
+          .toLowerCase()
+          .split(' ')
+          .some((part) => q.split(' ').includes(part)),
+      )
+  )
+    return refusal
+  const answers = facts(balls)
   const label = await complete(
     'Route a cricket question to exactly one key from the supplied facts, or NONE. Reject anything outside this match or asking for a specific player, over, team or time range. Return the key only.',
     { question: q, facts: answers },
   )
   // A model can select an existing fact, but can never author an answer or a number.
-  if (exact) return answers[exact]
   const anchors = {
     top: /scorer|most runs|leads.*runs/,
     score: /score|total/,
@@ -284,37 +380,24 @@ export async function ask(question, balls) {
     striker: /on strike/,
     best: /biggest over|most expensive over/,
   }
-  if (
-    Object.hasOwn(anchors, label) &&
-    anchors[label].test(q) &&
-    q.length < 100 &&
-    !/india|australia|innings|player|team|over number|last |first |second |powerplay/.test(
-      q,
-    ) &&
-    !Object.values(teams)
-      .flat()
-      .some((n) =>
-        n
-          .toLowerCase()
-          .split(' ')
-          .some((part) => q.includes(part)),
-      )
-  )
-    return answers[label]
-  return refusal
+  if (!Object.hasOwn(anchors, label) || !anchors[label].test(q)) return refusal
+  onModelAnswer?.()
+  return answers[label]
 }
 export async function summary(balls) {
   const f = facts(balls)
-  const keys = ['top', 'best', 'fours', 'rate', 'wickets']
+  const keys = ['top', 'bowling', 'fours', 'best', 'rate', 'wickets']
   const labels = await complete(
     'Pick three useful highlights for a completed cricket innings. Return three distinct keys separated by commas, no prose.',
     Object.fromEntries(keys.map((k) => [k, f[k]])),
+    'summary',
   )
   const chosen = [
     ...new Set(
       labels
-        .split(',')
-        .map((s) => s.trim())
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .map((s) => s.replace(/^[\x60"*\[]+|[\x60"*\].]+$/g, ''))
         .filter((k) => keys.includes(k)),
     ),
   ]
@@ -344,6 +427,7 @@ export async function abusive(text) {
   const result = await complete(
     'Classify a public cricket chat message. Return BLOCK for personal insults, harassment, abuse, hate, threats, slurs, or sexual content including obfuscated slang in any language. Otherwise return SAFE.',
     { text },
+    'moderation',
   )
   if (configured && !['BLOCK', 'SAFE'].includes(result))
     throw Object.assign(Error('Moderation unavailable. Please retry.'), {

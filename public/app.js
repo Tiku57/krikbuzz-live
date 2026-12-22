@@ -1,3 +1,4 @@
+import { reconcileCommentary, addMissed, newRecap } from './stats.js'
 import { nextPick } from './cricket.js'
 import {
   $,
@@ -9,6 +10,11 @@ import {
   prediction,
   ranks,
   samePick,
+  lineText,
+  readingHistory,
+  dashboard,
+  showRecap,
+  suggestions,
 } from './render.js'
 const all = (selector) => document.querySelectorAll(selector)
 const dialog = document.querySelector('dialog')
@@ -20,14 +26,14 @@ let state,
   toastTimer
 let selected = '',
   view = 'commentary',
+  filter = 'all',
   count = 18,
   connected = false,
   backoff = 600,
   received = 0
 const latest = () => state.balls.at(-1)
 for (const el of all('[data-i]')) el.outerHTML = icon(el.dataset.i)
-for (const el of all('#suggestions button'))
-  el.innerHTML += icon('arrow-up-right')
+let replay, recap
 function toast(text) {
   $('toast').textContent = text
   $('toast').hidden = false
@@ -57,39 +63,114 @@ async function request(route, body) {
       state.user = null
       account()
     }
+    if (route === 'chat' && r.status === 503)
+      throw Error(
+        'Moderation temporarily unavailable. Your message was not sent. Retry shortly.',
+      )
     throw Error(value.error)
   }
   return value
 }
 function status(ok, message) {
   connected = ok
-  $('status').textContent = message
+
+  const compact = matchMedia('(max-width: 420px)').matches
+  const label = ok
+    ? 'Live'
+    : navigator.onLine
+      ? compact
+        ? 'Syncing'
+        : message
+      : 'Offline'
+  if ($('status').textContent !== label) $('status').textContent = label
   $('status').classList.toggle('ok', ok)
   $('live').textContent = ok ? 'LIVE' : navigator.onLine ? 'SYNCING' : 'OFFLINE'
   $('live').classList.toggle('off', !ok)
   $('notice').hidden = ok
   if (!ok)
-    $('notice').textContent = state
-      ? 'Showing the last saved score. Reconnecting…'
-      : 'Waiting for match data. Retrying…'
+    $('saved').textContent = state
+      ? 'Saved score · #' +
+        latest().seq +
+        ' · ' +
+        new Date(latest().time).toLocaleTimeString()
+      : 'Waiting for match data…'
 }
 function account() {
-  $('account').textContent = state.user?.name.split(' ')[0] || 'Sign in'
+  const name = state.user?.name.split(' ')[0]
+  $('account').textContent =
+    name?.length > 10 ? name.slice(0, 9) + '…' : name || 'Sign in'
+  if (!$('chatStatus').classList.contains('error'))
+    $('chatStatus').textContent = state.user ? '' : 'Sign in to join chat'
 }
+function selectTab(button) {
+  for (const el of button.parentElement.querySelectorAll('[role=tab]')) {
+    el.tabIndex = button === el ? 0 : -1
+    el.setAttribute('aria-selected', button === el)
+    el.classList.toggle('active', button === el)
+  }
+}
+for (const group of all('[role=tablist]'))
+  group.addEventListener('keydown', (event) => {
+    const tabs = [...group.querySelectorAll('[role=tab]')]
+    const i = tabs.indexOf(event.target)
+    const dest = {
+      ArrowLeft: (i + tabs.length - 1) % tabs.length,
+      ArrowRight: (i + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key]
+    if (i < 0 || dest === undefined) return
+    event.preventDefault()
+    tabs[dest].click()
+    tabs[dest].focus()
+  })
+// The sticky header hides the score before the entire hero has left the viewport.
+const header = document.querySelector('header')
+let scoreObserver
+new ResizeObserver(() => {
+  scoreObserver?.disconnect()
+  scoreObserver = new IntersectionObserver(
+    ([entry]) => {
+      $('miniScore').hidden =
+        entry.isIntersecting || entry.boundingClientRect.top > 0
+    },
+    { rootMargin: '-' + header.offsetHeight + 'px 0px 0px' },
+  )
+  scoreObserver.observe(document.querySelector('#hero .score'))
+}).observe(header)
+function updateLatest() {
+  $('latest').hidden = view !== 'commentary' || !readingHistory()
+}
+const matchPanel = $('matchPanel')
+matchPanel.addEventListener('scroll', updateLatest, { passive: true })
+window.addEventListener('scroll', updateLatest, { passive: true })
+window.addEventListener('resize', updateLatest)
+function resetFeedPosition() {
+  $('latest').hidden = true
+  if (dashboard.matches) matchPanel.scrollTop = 0
+  else if ($('feed').getBoundingClientRect().top < header.offsetHeight)
+    $('feed').scrollIntoView({ block: 'start' })
+}
+
 function leaderboard() {
-  $('leaders').innerHTML = ranks(state.leaderboard.slice(0, 5))
+  $('leaders').innerHTML = ranks(state.leaderboard.slice(0, 5), state.user?.id)
   if (dialog.open && $('modalTitle').textContent === 'Leaderboard') showRanks()
 }
 function showRanks() {
   modal(
     'Leaderboard',
-    '<p>All demo games · Top 100 fans</p>' + ranks(state.leaderboard),
+    '<p>All demo games · Top 100 fans</p>' +
+      ranks(state.leaderboard, state.user?.id),
   )
 }
-function draw() {
-  hero(state.balls)
-  feed(state, view, count)
+function draw(arrived = false) {
+  hero(state.balls, arrived)
+  suggestions(latest())
+  feed(state, view, count, filter, arrived)
   prediction(state, selected)
+  saveSnapshot()
+}
+function saveSnapshot() {
   // The offline cache deliberately excludes chat, picks, tokens and user details.
   try {
     localStorage.setItem(
@@ -98,10 +179,19 @@ function draw() {
     )
   } catch {}
 }
+function updateLine(b) {
+  const line = document.querySelector('[data-seq="' + b.seq + '"] p')
+  if (line) line.innerHTML = lineText(b)
+}
 async function refreshExtras() {
   const fresh = await request('state')
+  const changed = reconcileCommentary(state.balls, fresh.balls)
+  changed.forEach(updateLine)
+  if (changed.length) saveSnapshot()
   if (fresh.balls.at(-1).seq < latest().seq) return
+  const previousSummary = state.summaries[0]
   for (const key of [
+    'ai',
     'user',
     'messages',
     'picks',
@@ -110,18 +200,28 @@ async function refreshExtras() {
     'vapid',
   ])
     state[key] = fresh[key]
+  $('privacy').hidden = !state.ai
   account()
-  chat(state.messages)
+  chat(state.messages, state.user?.id)
   leaderboard()
-  prediction(state, selected)
+  const summary = state.summaries[0]
+  if (
+    summary?.game !== previousSummary?.game ||
+    summary?.innings !== previousSummary?.innings
+  )
+    draw()
+  else prediction(state, selected)
 }
 async function start() {
   clearTimeout(retry)
   try {
+    if (!navigator.onLine) throw Error('Offline')
     state = await request('state')
+    replay = recap = null
+    $('recap').hidden = true
     $('privacy').hidden = !state.ai
     account()
-    chat(state.messages)
+    chat(state.messages, state.user?.id)
     leaderboard()
     draw()
     connect()
@@ -136,7 +236,7 @@ async function start() {
       }
       draw()
     }
-    status(false, 'Offline')
+    status(false, navigator.onLine ? 'Retrying' : 'Offline')
     retry = setTimeout(start, 2800)
   }
 }
@@ -145,6 +245,7 @@ async function start() {
 async function reconnect() {
   clearTimeout(retry)
   if (!state) return start()
+  if (!navigator.onLine) return status(false, 'Offline')
   const old = ws
   try {
     const fresh = await request('state')
@@ -180,7 +281,7 @@ function connect() {
   const handshake = setTimeout(() => {
     if (socket === ws && !connected) socket.close()
   }, 12000)
-  let caught = 0
+  replay ??= newRecap(latest())
   socket.onmessage = (e) => {
     if (socket !== ws) return
     clearTimeout(handshake)
@@ -190,13 +291,11 @@ function connect() {
       backoff = 600
       status(true, 'Connected')
       draw()
-      if (caught)
-        toast(
-          'Caught up · ' +
-            caught +
-            ' missed ' +
-            (caught === 1 ? 'ball' : 'balls'),
-        )
+      if (replay?.count) {
+        recap = replay
+        showRecap(recap)
+      }
+      replay = null
       refreshExtras().catch(() => {})
     }
     if (event.type === 'ball') {
@@ -204,6 +303,10 @@ function connect() {
       if (event.seq !== latest().seq + 1) {
         socket.close()
         return
+      }
+      if (!connected) {
+        replay ??= newRecap(latest())
+        addMissed(replay, event, state.picks)
       }
       if (!samePick(nextPick(latest()), nextPick(event))) selected = ''
       if (event.game !== latest().game) {
@@ -213,7 +316,7 @@ function connect() {
       }
       state.balls.push(event)
       if (connected) {
-        draw()
+        draw(true)
         if (event.outcome === 'W' && localStorage.alerts === 'local') {
           const body =
             event.batter +
@@ -229,14 +332,14 @@ function connect() {
               r.showNotification('Wicket!', { body, icon: '/mark.svg' }),
             )
         }
-      } else caught++
+      }
     }
     if (event.type === 'commentary') {
       const b = state.balls.find((x) => x.seq === event.seq)
       if (b) {
         b.commentary = event.commentary
         b.ai = true
-        feed(state, view, count)
+        updateLine(b)
       }
     }
     if (event.type === 'leaderboard') {
@@ -245,16 +348,26 @@ function connect() {
       if (state.user) refreshExtras().catch(() => {})
     }
     if (event.type === 'summary') {
-      state.summaries = [event, ...state.summaries].slice(0, 2)
-      feed(state, view, count)
+      state.summaries = [
+        event,
+        ...state.summaries.filter(
+          (s) => s.game !== event.game || s.innings !== event.innings,
+        ),
+      ].slice(0, 2)
+      draw()
       toast('Innings complete · Highlights in Scorecard')
     }
     if (event.type === 'chat') {
-      if (!state.messages.some((m) => m.id === event.id))
-        state.messages.push(event)
+      if (state.messages.some((m) => m.id === event.id)) return
+      state.messages.push(event)
       state.messages = state.messages.slice(-60)
-      chat(state.messages)
-      $('unread').hidden = !$('chat').hidden
+      chat(state.messages, state.user?.id, true)
+      const unread =
+        !(
+          $('chat').getClientRects().length &&
+          $('chat').getBoundingClientRect().top < innerHeight
+        ) && event.userId !== state.user?.id
+      $('unread').hidden = $('mobileUnread').hidden = !unread
     }
   }
   socket.onclose = (e) => {
@@ -293,7 +406,11 @@ function auth(signup = false) {
       state.user.name,
       '<p>' +
         escapeText(state.user.email) +
-        '</p><button class="primary" data-action="logout">Sign out</button>',
+        '</p>' +
+        (state.user.role === 'admin'
+          ? '<button class="primary" data-action="simulate">Simulate next ball</button><p id="adminStatus" role="status"></p>'
+          : '') +
+        '<button class="primary" data-action="logout">Sign out</button>',
     )
     return
   }
@@ -336,11 +453,18 @@ function auth(signup = false) {
 function social(tab) {
   $('ask').hidden = tab !== 'ask'
   $('chat').hidden = tab !== 'chat'
-  for (const el of all('[data-social]'))
-    el.classList.toggle('active', el.dataset.social === tab)
+  selectTab($('tab-' + tab))
+  if (
+    matchMedia('(max-width:820px)').matches &&
+    ['ask', 'chat'].includes(document.body.dataset.section)
+  ) {
+    document.body.dataset.section = tab
+    activeMobile(tab)
+  }
+  if (tab === 'ask') showLastAnswer()
   if (tab === 'chat') {
-    $('unread').hidden = true
-    chat(state.messages)
+    $('unread').hidden = $('mobileUnread').hidden = true
+    chat(state.messages, state.user?.id)
   }
 }
 async function lock() {
@@ -352,62 +476,122 @@ async function lock() {
   prediction(state, selected)
   toast('Prediction locked for over ' + pick.over)
 }
+const answers = $('answers')
+const reducedMotion = matchMedia('(prefers-reduced-motion:reduce)')
+// Reflowing a multi-line answer can move the last line below the fold.
+new ResizeObserver(() => showLastAnswer()).observe(answers)
+function showLastAnswer(smooth = false) {
+  answers.scrollTo({
+    top: answers.scrollHeight,
+    behavior: smooth && !reducedMotion.matches ? 'smooth' : 'instant',
+  })
+}
+answers.addEventListener('scroll', () => {
+  answers.classList.toggle('scrolled', answers.scrollTop > 10)
+})
 $('askform').onsubmit = async (e) => {
   e.preventDefault()
   const text = $('question').value.trim()
   if (!text) return
-  const box = $('answers')
-  $('intro').hidden = true
-  box.hidden = false
+  if (answers.hidden) {
+    $('intro').hidden = true
+    answers.hidden = false
+    suggestions(latest())
+  }
   $('question').value = ''
   const p = document.createElement('p')
-  box.append(p)
-  p.innerHTML = '<b>' + escapeText(text) + '</b>Checking recorded balls…'
-  box.scrollTop = box.scrollHeight
+  answers.append(p)
+  p.innerHTML =
+    '<b>' +
+    escapeText(text) +
+    '</b><span class="pending">Checking recorded balls…</span>'
+  showLastAnswer(true)
   try {
     const result = await request('ask', { question: text })
     p.innerHTML =
       '<b>' +
       escapeText(text) +
-      '</b>' +
+      '</b><span>' +
       escapeText(result.answer) +
       ' <small>Through #' +
       result.seq +
-      '</small>'
+      '</small></span>'
   } catch {
     p.textContent = 'Unable to check this question. Try again when connected.'
   }
-  box.scrollTop = box.scrollHeight
+  showLastAnswer(true)
 }
+function chatHint(error = '') {
+  $('chatStatus').textContent =
+    error || (state?.user ? '' : 'Sign in to join chat')
+  $('chatStatus').classList.toggle('error', !!error)
+  $('counter').hidden = $('text').value.length < 230
+  $('counter').textContent = $('text').value.length + '/280'
+}
+$('text').addEventListener('input', () => chatHint())
 $('chatform').onsubmit = async (e) => {
   e.preventDefault()
   if (!state?.user) return auth()
+  const text = $('text').value
+  const button = $('chatform').querySelector('button')
+  if (button.disabled) return
+  button.disabled = true
+  $('chatStatus').textContent = 'Sending…'
   try {
-    await request('chat', { text: $('text').value })
-    $('text').value = ''
+    await request('chat', { text })
+    if ($('text').value === text) $('text').value = ''
+    chatHint()
   } catch (err) {
-    toast(err.message)
+    chatHint(err.message)
+  } finally {
+    button.disabled = false
   }
 }
+let listening
 function voice() {
+  if (listening) {
+    const previous = listening
+    listening = null
+    previous.abort()
+    micState(false)
+    return
+  }
   const Recognizer = window.SpeechRecognition || window.webkitSpeechRecognition
   if (!Recognizer)
-    return toast(
-      'Voice input is unavailable in this browser. Type your question instead.',
-    )
+    return toast('Voice input unavailable here. Type your question instead.')
   const mic = new Recognizer()
   mic.lang = 'en-IN'
   mic.onresult = (e) => {
+    if (listening !== mic) return
     $('question').value = e.results[0][0].transcript
     $('askform').requestSubmit()
   }
-  mic.onerror = () =>
-    toast('Couldn’t hear you. Check microphone access or type a question.')
-  mic.onend = () =>
-    document.querySelector('[data-action="voice"]').classList.remove('active')
+  mic.onerror = () => {
+    if (listening === mic) toast('Check microphone access or type a question.')
+  }
+  mic.onend = () => {
+    if (listening === mic) {
+      listening = null
+      micState(false)
+    }
+  }
   mic.start()
-  document.querySelector('[data-action="voice"]').classList.add('active')
-  toast('Listening…')
+  listening = mic
+  micState(true)
+}
+function micState(on) {
+  $('listening').hidden = !on
+  const btn = document.querySelector('[data-action="voice"]')
+  btn.setAttribute('aria-pressed', on)
+  btn.setAttribute('aria-label', on ? 'Cancel voice input' : 'Ask by voice')
+}
+function activeMobile(action) {
+  for (const btn of all('#mobile button')) {
+    const active = btn.dataset.action === action
+    btn.classList.toggle('active', active)
+    if (active) btn.setAttribute('aria-current', 'page')
+    else btn.removeAttribute('aria-current')
+  }
 }
 async function alerts() {
   const enabled = localStorage.alerts
@@ -470,14 +654,96 @@ document.addEventListener('click', async (e) => {
   const { action, bucket, view: tab, social: panel } = el.dataset
   try {
     if (action === 'close') return dialog.close()
+    if (action === 'retry') return reconnect()
     if (!state) return toast('Waiting for the scoreboard…')
-    if (tab) {
-      view = tab
-      for (const button of all('[data-view]')) {
-        button.classList.toggle('active', button === el)
-        button.setAttribute('aria-pressed', button === el)
+    if (action === 'dismissRecap' || action === 'missed') {
+      $('recap').hidden = true
+      const missed = recap
+      recap = null
+      if (action === 'dismissRecap' || !missed) return
+      const first = missed.recent[0]
+      if (
+        first.game !== latest().game ||
+        missed.before.game !== latest().game
+      ) {
+        // Previous games are no longer in the active feed.
+        modal(
+          'Missed deliveries',
+          (missed.count > missed.recent.length
+            ? '<p>Most recent 250 deliveries</p>'
+            : '') +
+            missed.recent
+              .map(
+                (b) =>
+                  '<p>#' +
+                  b.seq +
+                  ' · ' +
+                  b.team +
+                  ' ' +
+                  b.runs +
+                  '/' +
+                  b.wickets +
+                  ' · ' +
+                  lineText(b) +
+                  '</p>',
+              )
+              .join(''),
+        )
+        return
       }
-      feed(state, view, count)
+      document.body.dataset.section = 'home'
+      activeMobile('home')
+      view = 'commentary'
+      filter = 'all'
+      selectTab($('tab-commentary'))
+      count = Math.max(count, latest().seq - first.seq + 1)
+      feed(state, view, count, filter)
+      for (const btn of all('[data-filter]'))
+        btn.setAttribute('aria-pressed', btn.dataset.filter === 'all')
+      const row = document.querySelector('[data-seq="' + first.seq + '"]')
+      if (row) {
+        row.tabIndex = -1
+        row.focus({ preventScroll: true })
+        row.scrollIntoView({
+          block: 'center',
+          behavior: reducedMotion.matches ? 'instant' : 'smooth',
+        })
+      }
+      return
+    }
+    if (action === 'latest') {
+      const behavior = reducedMotion.matches ? 'instant' : 'smooth'
+      if (dashboard.matches) {
+        matchPanel.focus({ preventScroll: true })
+        matchPanel.scrollTo({ top: 0, behavior })
+      } else {
+        $('feedContent').focus({ preventScroll: true })
+        $('feedContent').scrollIntoView({ block: 'start', behavior })
+      }
+    }
+    if (tab) {
+      resetFeedPosition()
+      view = tab
+      selectTab(el)
+      feed(state, view, count, filter)
+    }
+    if (el.dataset.filter) {
+      resetFeedPosition()
+      filter = el.dataset.filter
+      count = 18
+      for (const item of all('[data-filter]'))
+        item.setAttribute('aria-pressed', item === el)
+      feed(state, view, count, filter)
+    }
+    if (action === 'simulate' && state.user?.role === 'admin') {
+      el.disabled = true
+      try {
+        const b = await request('simulate', {})
+        if ($('adminStatus'))
+          $('adminStatus').textContent = 'Delivery #' + b.seq + ' recorded.'
+      } finally {
+        el.disabled = false
+      }
     }
     if (bucket) {
       selected = bucket
@@ -485,15 +751,15 @@ document.addEventListener('click', async (e) => {
     }
     if (panel) social(panel)
     if (el.closest('#suggestions')) {
-      $('question').value = el.textContent
+      $('question').value = el.title || el.textContent.trim()
       $('askform').requestSubmit()
     }
     if (['home', 'predict', 'chat', 'ask'].includes(action)) {
       document.body.dataset.section = action
       if (['chat', 'ask'].includes(action)) social(action)
-      for (const btn of all('#mobile button'))
-        btn.classList.toggle('active', btn.dataset.action === action)
-      window.scrollTo(0, 0)
+      activeMobile(action)
+      if (dashboard.matches) resetFeedPosition()
+      else window.scrollTo(0, 0)
     }
     if (action === 'guest') {
       const id = crypto.randomUUID()
@@ -507,12 +773,13 @@ document.addEventListener('click', async (e) => {
       state.user = guest.user
       dialog.close()
       account()
+      chatHint()
       toast('Demo account ready · ' + guest.user.name)
     }
     if (action === 'lock') await lock()
     if (action === 'more') {
-      count += 24
-      feed(state, view, count)
+      count = all('#feedContent [data-seq]').length + 24
+      feed(state, view, count, filter)
     }
     if (action === 'account' || action === 'signup') auth(action === 'signup')
     if (action === 'logout') {
@@ -522,6 +789,9 @@ document.addEventListener('click', async (e) => {
       state.user = null
       state.picks = []
       account()
+      chatHint()
+      chat(state.messages)
+      leaderboard()
       prediction(state, selected)
       dialog.close()
     }
@@ -546,6 +816,7 @@ document.addEventListener('click', async (e) => {
     } else toast(err.message)
   }
 })
+activeMobile('home')
 bell()
 if ('serviceWorker' in navigator)
   navigator.serviceWorker
