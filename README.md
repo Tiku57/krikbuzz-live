@@ -1,12 +1,27 @@
-# Krikbuzz Live
+<div align="center">
+  <a href="https://krikbuzz-live-26md.onrender.com/">
+    <img src="public/mark.svg" alt="Krikbuzz Live" width="68" height="68" />
+  </a>
 
-**Real-time India–Australia T20 match centre** — sub-second WebSocket scorecards, ordered reconnect replay, next-over run predictions, moderated fan chat, and grounded Gemini AI commentary & Q&A.
+  <h1>Krikbuzz Live</h1>
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-krikbuzz--live--26md.onrender.com-10b981?style=flat-square&logo=render&logoColor=white)](https://krikbuzz-live-26md.onrender.com/)
-[![Node.js 24](https://img.shields.io/badge/Node.js-24+-339933?style=flat-square&logo=nodedotjs&logoColor=white)](package.json)
-[![SQLite WAL](https://img.shields.io/badge/SQLite-WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)](src/store.js)
-[![Gemini 3.1 Flash-Lite](https://img.shields.io/badge/AI-Gemini_3.1_Flash--Lite-4285F4?style=flat-square&logo=googlegemini&logoColor=white)](src/ai.js)
-[![Architecture](https://img.shields.io/badge/Docs-ARCHITECTURE.md-6366f1?style=flat-square)](ARCHITECTURE.md)
+  <p>
+    <strong>Real-time India–Australia T20 match centre</strong><br />
+    Sub-second WebSocket scorecards · Ordered reconnect replay · Over predictions · Grounded Gemini AI
+  </p>
+
+  <p>
+    <a href="https://krikbuzz-live-26md.onrender.com/"><img src="https://img.shields.io/badge/LIVE_DEMO-Open_Match_Centre-6366f1?style=for-the-badge&logo=render&logoColor=white" alt="Open Live Match Centre" /></a>
+    <a href="ARCHITECTURE.md"><img src="https://img.shields.io/badge/ARCHITECTURE-System_Design-1e293b?style=for-the-badge&logo=readthedocs&logoColor=94a3b8" alt="Architecture" /></a>
+  </p>
+
+  <p>
+    <img src="https://img.shields.io/badge/Node.js-24+-1e293b?style=flat-square&logo=nodedotjs&logoColor=34d399" alt="Node.js 24+" />
+    <img src="https://img.shields.io/badge/SQLite-WAL-1e293b?style=flat-square&logo=sqlite&logoColor=38bdf8" alt="SQLite WAL" />
+    <img src="https://img.shields.io/badge/WebSockets-ws_%2B_Redis-1e293b?style=flat-square&logo=socketdotio&logoColor=f8fafc" alt="WebSockets + Redis" />
+    <img src="https://img.shields.io/badge/Gemini-3.1_Flash--Lite-1e293b?style=flat-square&logo=googlegemini&logoColor=818cf8" alt="Gemini 3.1 Flash-Lite" />
+  </p>
+</div>
 
 > **Live App:** [https://krikbuzz-live-26md.onrender.com/](https://krikbuzz-live-26md.onrender.com/) · **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 >
