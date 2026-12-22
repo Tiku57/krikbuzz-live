@@ -225,6 +225,55 @@ export async function commentary(b) {
   const [line] = await generate(b)
   return line ? fill(line, b) : null
 }
+// Use one Gemini request to compose the entire set of calls. The model
+// pairs opening and detail fragments by ID. IDs never become match stats.
+let batch
+async function composeBatch() {
+  const openings = Object.fromEntries(
+    Object.entries(templates).map(([event, phrases]) => [
+      event,
+      Object.fromEntries(phrases.map((phrase, i) => ['ABCD'[i], phrase])),
+    ]),
+  )
+  const details = Object.fromEntries(
+    context.map((phrase, i) => [i + 1, phrase]),
+  )
+  const response = await complete(
+    'Compose four varied cricket calls for EACH outcome in openings. For each call combine an opening letter available for that outcome with one detail number. Use distinct combinations. Output nine lines, one per outcome: 0, 1, 2, 3, 4, 6, W, Wd, Nb. Format each line like "Wd: A2 B1 C4 A5". Only codes, no prose.',
+    { openings, details },
+    'commentary',
+  )
+  const result = new Map()
+  for (const line of response.split('\n')) {
+    const match = line.trim().match(/^(0|1|2|3|4|6|W|Wd|Nb)\s*:\s*(.+)$/i)
+    if (!match) continue
+    const event = Object.keys(openings).find(
+      (k) => k.toLowerCase() === match[1].toLowerCase(),
+    )
+    const phrases = new Set()
+    for (const code of match[2].toUpperCase().split(/[\s,]+/)) {
+      if (!/^[A-D][1-7]$/.test(code)) continue
+      const start = openings[event][code[0]],
+        end = details[code[1]]
+      if (start && end) phrases.add(start + ', ' + end + '.')
+    }
+    if (phrases.size) result.set(event, [...phrases])
+  }
+  if (response && result.size < 9)
+    console.warn('Validated commentary outcomes', result.size)
+  return result
+}
+async function geminiLines(b) {
+  if (!batch || Date.now() >= batch.until) {
+    const current = { until: Infinity }
+    current.pending = composeBatch().then((lines) => {
+      current.until = Date.now() + (lines.size === 9 ? 3600000 : 60000)
+      return lines
+    })
+    batch = current
+  }
+  return (await batch.pending).get(b.outcome) ?? []
+}
 // Nine outcomes, coalesced requests, one refresh per outcome per hour. Only
 // unconditional clauses survive across balls with a different chase/free hit.
 const pools = new Map()
@@ -232,7 +281,7 @@ export async function liveCall(b) {
   let item = pools.get(b.outcome)
   if (!item || Date.now() >= item.until) {
     item = { until: Date.now() + 60000, cursor: 0 }
-    item.pending = generate(b).then((lines) => {
+    item.pending = (gemini ? geminiLines(b) : generate(b)).then((lines) => {
       if (lines.length) item.until = Date.now() + 3600000
       return lines
     })
