@@ -1,1 +1,1 @@
-The HTTP server starts the simulator and WebSocket hub. Read `server.js` for routing, `store.js` for transactions, `hub.js` for replay and `ai.js` for grounded answers.
+The HTTP server starts the simulator and WebSocket hub. Read `server.js` for routing, `store.js` for transactions, `hub.js` for replay, `queries.js` for recorded statistics and `ai.js` for provider validation and routing.

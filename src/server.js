@@ -135,14 +135,37 @@ export async function createApp({
   const server = http.createServer(handler)
   const { publish, close } = hub(server, s, redis)
   let stopped = false
-  async function enrich(b) {
+  // Seed and retry jobs share the same coalesced outcome pools as live balls.
+  // Space startup work out. Never wait for a model in tick() or replay().
+  const pending = new Set()
+  function later(b, attempt, delay) {
+    const job = setTimeout(() => {
+      pending.delete(job)
+      void enrich(b, attempt)
+    }, delay)
+    pending.add(job)
+    job.unref()
+  }
+  async function enrich(b, attempt = 0) {
     const line = await ai.liveCall(b)
-    if (stopped || !line) return
+    if (stopped) return
+    if (!line) {
+      if (attempt < 2 && pending.size < 128)
+        later(b, attempt + 1, 65000 * (attempt + 1))
+      return
+    }
     s.sql('UPDATE balls SET data=? WHERE seq=?').run(
       JSON.stringify({ ...b, commentary: line, ai: true }),
       b.seq,
     )
     publish({ type: 'commentary', seq: b.seq, commentary: line })
+  }
+  if (ai.configured && !secondary) {
+    const end = s.last()?.seq || 0
+    s.since(Math.max(0, end - 48), 48)
+      .reverse()
+      .filter((b) => !b.ai)
+      .forEach((b, i) => later(b, 0, 250 + i * 1500))
   }
   async function summarize(b) {
     const result = await ai.summary(
@@ -290,10 +313,13 @@ export async function createApp({
       const input = await body(req)
       if (action === 'ask') {
         limit('ask' + (user?.id || ip), 60)
-        const balls = s.game(s.last().game)
+        const current = s.last()
+        const balls = current ? s.game(current.game) : []
         return send({
-          answer: await ai.ask(message(input.question, 250), balls),
-          seq: balls.at(-1).seq,
+          answer: await ai.ask(message(input.question, 250), balls, () =>
+            res.setHeader('X-Answer-Source', 'model-routed'),
+          ),
+          seq: balls.at(-1)?.seq ?? 0,
         })
       }
       check(user, 401, 'Sign in to continue.')
@@ -362,6 +388,7 @@ export async function createApp({
     tick,
     stop() {
       stopped = true
+      for (const job of pending) clearTimeout(job)
       clearInterval(timer)
       close()
       server.close()

@@ -141,6 +141,11 @@ export function store(path) {
   function predict(id, pick) {
     return transaction(() => {
       const { game, innings, over } = nextPick(last())
+      check(
+        Number.isInteger(pick.innings) && Number.isInteger(pick.over),
+        400,
+        'Innings and over must be integers.',
+      )
       check(buckets.includes(pick.bucket), 400, 'Invalid bucket.')
       check(
         innings === pick.innings &&
