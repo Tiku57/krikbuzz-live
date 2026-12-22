@@ -179,3 +179,28 @@ test('commentary reconciliation and replay awards never overwrite live scores or
   }
   assert.deepEqual([r.runs, r.wickets, r.count, r.reward], [2, 1, 6, 10])
 })
+
+test('Gemini retries a transient 503, uses low latency mode and never retries bad credentials', async (t) => {
+  process.env.GEMINI_API_KEY = crypto.randomUUID()
+  const ai = await import('../src/ai.js?transient')
+  delete process.env.GEMINI_API_KEY
+  const responses = [503, 'score', 401, 429]
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.equal(JSON.parse(options.body).reasoning_effort, 'minimal')
+    const reply = responses.shift()
+    if (typeof reply === 'number') return new Response('', { status: reply })
+    return Response.json({ choices: [{ message: { content: reply } }] })
+  })
+  const b = deliver(null, '6')
+  let routed = 0
+  const ask = () =>
+    ai.ask('Could you give me the score please?', [b], () => routed++)
+  assert.match(await ask(), /IND 6\/0/)
+  assert.equal(routed, 1)
+  assert.match(await ask(), /IND 6\/0/)
+  assert.equal(routed, 1)
+  assert.equal(responses.length, 1)
+  await assert.rejects(() => ai.abusive('Hello'), { status: 503 })
+  await assert.rejects(() => ai.abusive('Hello again'), { status: 503 })
+  assert.equal(responses.length, 0)
+})
