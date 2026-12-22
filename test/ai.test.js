@@ -233,3 +233,28 @@ test('one Gemini composition serves all nine live outcomes and rejects untrusted
   )
   assert.equal(calls, 1)
 })
+
+test('Gemini highlights cover distinct categories and never render model prose', async (t) => {
+  process.env.GEMINI_API_KEY = crypto.randomUUID()
+  const ai = await import('../src/ai.js?highlights')
+  delete process.env.GEMINI_API_KEY
+  const balls = [deliver(null, '4')]
+  const replies = [
+    { batting: 'top', bowling: 'wickets', tempo: 'rate' },
+    { batting: 'top', bowling: 'wickets', tempo: '999 invented runs' },
+  ]
+  let schema
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    schema = JSON.parse(options.body).response_format.json_schema.schema
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(replies.shift()) } }],
+    })
+  })
+  const result = await ai.summary(balls)
+  assert.deepEqual(schema.required, ['batting', 'bowling', 'tempo'])
+  const f = ai.facts(balls)
+  assert.deepEqual(result, { ai: true, highlights: [f.top, f.wickets, f.rate] })
+  const fallback = await ai.summary(balls)
+  assert.equal(fallback.ai, false)
+  assert.doesNotMatch(fallback.highlights.join(' '), /999|invented/)
+})
