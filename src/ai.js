@@ -13,6 +13,29 @@ const model = gemini
   ? 'gemini-3.1-flash-lite'
   : process.env.AI_MODEL || 'gpt-4o-mini'
 const cooldowns = new Map()
+// Separate categories guarantee that a valid selection has three distinct
+// facts. Gemini can choose their labels, never the actual names or figures.
+const highlightGroups = {
+  batting: ['top', 'fours'],
+  bowling: ['bowling', 'wickets'],
+  tempo: ['best', 'rate'],
+}
+const summaryFormat = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'innings_highlights',
+    schema: {
+      type: 'object',
+      properties: Object.fromEntries(
+        Object.entries(highlightGroups).map(([name, keys]) => [
+          name,
+          { type: 'string', enum: keys },
+        ]),
+      ),
+      required: Object.keys(highlightGroups),
+    },
+  },
+}
 // No credentials, emails or IDs enter the prompt. Treat all fan text as data.
 async function complete(instruction, data, feature = 'ask', attempt = 0) {
   const background = feature === 'summary' || feature === 'commentary'
@@ -31,6 +54,9 @@ async function complete(instruction, data, feature = 'ask', attempt = 0) {
         model,
         ...(gemini ? { reasoning_effort: 'minimal' } : {}),
         temperature: feature === 'commentary' ? 0.7 : 0,
+        ...(gemini && feature === 'summary'
+          ? { response_format: summaryFormat }
+          : {}),
         max_tokens: 384,
         messages: [
           {
@@ -458,10 +484,28 @@ export async function summary(balls) {
   const f = facts(balls)
   const keys = ['top', 'bowling', 'fours', 'best', 'rate', 'wickets']
   const labels = await complete(
-    'Pick three useful highlights for a completed cricket innings. Return three distinct keys separated by commas, no prose.',
+    gemini
+      ? 'Pick the most informative fact for each category in the completed innings. Return JSON with batting (top or fours), bowling (bowling or wickets), and tempo (best or rate). Use only the allowed fact keys.'
+      : 'Pick three useful highlights for a completed cricket innings. Return three distinct keys separated by commas, no prose.',
     Object.fromEntries(keys.map((k) => [k, f[k]])),
     'summary',
   )
+  if (gemini && labels) {
+    try {
+      const selected = JSON.parse(labels)
+      const entries = Object.entries(highlightGroups)
+      if (
+        entries.every(([group, allowed]) => allowed.includes(selected?.[group]))
+      )
+        return {
+          highlights: entries.map(([group]) => f[selected[group]]),
+          ai: true,
+        }
+    } catch {
+      // Only exact precomputed fact keys can survive the text parser below.
+    }
+    console.warn('Summary format mismatch, checking exact labels')
+  }
   const chosen = [
     ...new Set(
       labels
