@@ -204,3 +204,32 @@ test('Gemini retries a transient 503, uses low latency mode and never retries ba
   await assert.rejects(() => ai.abusive('Hello again'), { status: 503 })
   assert.equal(responses.length, 0)
 })
+
+test('one Gemini composition serves all nine live outcomes and rejects untrusted phrases', async (t) => {
+  process.env.GEMINI_API_KEY = crypto.randomUUID()
+  const ai = await import('../src/ai.js?batch')
+  delete process.env.GEMINI_API_KEY
+  const outcomes = ['0', '1', '2', '3', '4', '6', 'W', 'Wd', 'Nb']
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++
+    const content = outcomes
+      .map((x) => x + ': A1 B2 C3 Z999 invented')
+      .join('\n')
+    return Response.json({ choices: [{ message: { content } }] })
+  })
+  const lines = await Promise.all(
+    outcomes.map((x) => ai.liveCall(deliver(null, x))),
+  )
+  assert.equal(calls, 1)
+  assert.equal(new Set(lines).size, 9)
+  for (const line of lines) {
+    assert.match(line, /IND move to \d+\/\d+\./)
+    assert.doesNotMatch(line, /999|invented|undefined/)
+  }
+  assert.match(
+    await ai.liveCall(deliver(null, '4')),
+    /Rohit Sharma takes four off Josh Hazlewood, 4 in the over/,
+  )
+  assert.equal(calls, 1)
+})
