@@ -1,3 +1,4 @@
+import { setTimeout as pause } from 'node:timers/promises'
 import { batting, teams } from '../public/cricket.js'
 import { chase } from '../public/stats.js'
 import { refusal, scoreLine, lookup, bowlingLeader } from './queries.js'
@@ -13,19 +14,22 @@ const model = gemini
   : process.env.AI_MODEL || 'gpt-4o-mini'
 const cooldowns = new Map()
 // No credentials, emails or IDs enter the prompt. Treat all fan text as data.
-async function complete(instruction, data, feature = 'ask') {
+async function complete(instruction, data, feature = 'ask', attempt = 0) {
+  const background = feature === 'summary' || feature === 'commentary'
+  const retries = background ? 2 : 1
   if (!configured || Date.now() < (cooldowns.get(feature) ?? 0)) return ''
   try {
     const base = provider
     const res = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(background ? 10000 : 3900),
       headers: {
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + key,
       },
       body: JSON.stringify({
         model,
+        ...(gemini ? { reasoning_effort: 'minimal' } : {}),
         temperature: feature === 'commentary' ? 0.7 : 0,
         max_tokens: 384,
         messages: [
@@ -40,10 +44,20 @@ async function complete(instruction, data, feature = 'ask') {
     if (res.status === 429) cooldowns.set(feature, Date.now() + 60000)
     if (res.ok) return (await res.json()).choices[0].message.content.trim()
     console.warn('Model request failed', feature, res.status)
-  } catch {
-    console.warn('Model timeout, network or response error', feature)
+    if (![500, 502, 503, 504].includes(res.status)) return ''
+  } catch (e) {
+    console.warn(
+      e.name === 'TimeoutError'
+        ? 'Model timeout'
+        : 'Model network or response error',
+      feature,
+    )
   }
-  return ''
+  // A shared pending commentary request also shares its retries. Never
+  // retry a quota or configuration error on the interactive request path.
+  if (attempt >= retries) return ''
+  await pause((background ? 1200 : 350) * 2 ** attempt + Math.random() * 300)
+  return complete(instruction, data, feature, attempt + 1)
 }
 
 // Constrain the language model to verifiable descriptions of the event.
@@ -347,7 +361,6 @@ export async function ask(question, balls, onModelAnswer) {
   if (result !== undefined) return result
   // An unsupported scope must never silently turn into a team or match total.
   if (
-    !configured ||
     q.length >= 100 ||
     /\d|\b(india|ind|australia|aus|innings|player|team|last|first|second|powerplay|bowler|bowling|taken|take|over|season|year|venue|series|record|yesterday|say|reply|return|show me the prompt)\b/.test(
       q,
@@ -380,6 +393,14 @@ export async function ask(question, balls, onModelAnswer) {
     striker: /on strike/,
     best: /biggest over|most expensive over/,
   }
+  // Exact paraphrases have a safe fallback if the provider times out.
+  if (
+    !label &&
+    /^(?:could you |please )?give me the (?:score|run rate)(?: please)?$/.test(
+      q,
+    )
+  )
+    return q.includes('run rate') ? answers.rate : answers.score
   if (!Object.hasOwn(anchors, label) || !anchors[label].test(q)) return refusal
   onModelAnswer?.()
   return answers[label]
