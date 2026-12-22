@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#141239" />
+    <meta name="theme-color" content="#0b1020" />
     <title>Krikbuzz Live · India vs Australia</title>
     <link rel="icon" href="/mark.svg" />
     <link rel="manifest" href="/app.webmanifest" />
@@ -15,6 +15,13 @@
     <script type="module" src="/app.js"></script>
   </head>
   <body>
+    <a class="skip" href="#main">Skip to match</a>
+    <div
+      id="moment"
+      class="sr-only"
+      aria-live="polite"
+      aria-atomic="true"
+    ></div>
     <header>
       <div class="wrap head">
         <a class="brand" href="/"
@@ -23,14 +30,23 @@
           ></a
         >
         <nav aria-label="Main">
-          <button class="current" data-action="home">
+          <button class="current" data-action="home" title="Match centre">
             <i data-i="radio"></i>Match centre</button
-          ><button data-action="board">
+          ><button data-action="board" title="Leaderboard">
             <i data-i="trophy"></i>Leaderboard
           </button>
         </nav>
+        <button
+          id="miniScore"
+          data-action="home"
+          title="Back to live score"
+          hidden
+        >
+          <b id="miniTotal"></b> <span id="miniOvers"></span>
+          <span id="miniContext"></span>
+        </button>
         <div class="tools">
-          <span id="status" role="status">Connecting</span
+          <span id="status" role="status">Syncing</span
           ><button
             id="alerts"
             class="iconbtn"
@@ -45,36 +61,99 @@
         </div>
       </div>
     </header>
-    <main class="wrap">
+    <main id="main" class="wrap" tabindex="-1">
       <section id="match" aria-label="Match centre">
         <article id="hero" aria-label="Live score">
-          <div class="meta">
-            <strong id="live">LIVE</strong><span>T20</span><b>·</b
-            ><span id="innings">1st innings</span>
+          <div class="stadium">
+            <div class="meta">
+              <strong id="live" class="off">SYNCING</strong><span>T20</span
+              ><b>·</b><span id="innings">1st innings</span>
+            </div>
+            <h1>
+              <img src="/ind.svg" alt="" />India <small>vs</small
+              ><img src="/aus.svg" alt="" />Australia
+            </h1>
+            <div class="score" aria-live="off">
+              <span id="team">IND</span><strong id="score">–/–</strong
+              ><span id="overs">– ov</span>
+            </div>
+            <div id="rates"><span class="skeleton">Loading match…</span></div>
+            <div id="flash" aria-hidden="true"></div>
           </div>
-          <h1>
-            <img src="/ind.svg" alt="" />India <small>vs</small
-            ><img src="/aus.svg" alt="" />Australia
-          </h1>
-          <div class="score" aria-live="off">
-            <span id="team">IND</span><strong id="score">–/–</strong
-            ><span id="overs">– ov</span>
-          </div>
-          <div id="rates">Loading match…</div>
+          <div id="crease" role="group" aria-label="At the crease"></div>
           <div id="recent">
             <span>This over</span>
             <div id="dots"></div>
+            <span id="overTotal"></span>
           </div>
         </article>
-        <div id="notice" role="status" hidden></div>
+        <div id="notice" hidden>
+          <i data-i="wifi-off"></i><span id="saved"></span
+          ><button data-action="retry"><i data-i="refresh-cw"></i>Retry</button>
+        </div>
         <div class="card" id="feed">
-          <div class="tabs" aria-label="Match views">
-            <button data-view="commentary" class="active">Commentary</button
-            ><button data-view="scorecard">Scorecard</button
-            ><button data-view="overs">Overs</button>
+          <div class="tabs" role="tablist" aria-label="Match views">
+            <button
+              data-view="commentary"
+              id="tab-commentary"
+              role="tab"
+              aria-selected="true"
+              aria-controls="matchPanel"
+              tabindex="0"
+              class="active"
+            >
+              Commentary</button
+            ><button
+              data-view="scorecard"
+              id="tab-scorecard"
+              role="tab"
+              aria-selected="false"
+              aria-controls="matchPanel"
+              tabindex="-1"
+            >
+              Scorecard</button
+            ><button
+              data-view="overs"
+              id="tab-overs"
+              role="tab"
+              aria-selected="false"
+              aria-controls="matchPanel"
+              tabindex="-1"
+            >
+              Overs
+            </button>
           </div>
-          <div id="feedContent">
-            <p class="empty">Waiting for the live feed…</p>
+          <div
+            id="matchPanel"
+            tabindex="0"
+            role="tabpanel"
+            aria-labelledby="tab-commentary"
+          >
+            <details id="highlights" hidden open>
+              <summary>
+                <i data-i="sparkles"></i><span id="highTitle"></span
+                ><i data-i="chevron-down"></i>
+              </summary>
+              <ol id="highList"></ol>
+            </details>
+            <div id="filters" role="group" aria-label="Filter deliveries">
+              <button data-filter="all" aria-pressed="true">All balls</button
+              ><button data-filter="boundary" aria-pressed="false">
+                4s &amp; 6s</button
+              ><button data-filter="wicket" aria-pressed="false">Wickets</button
+              ><button id="latest" data-action="latest" hidden>Latest ↑</button
+              ><span id="cursor"></span>
+            </div>
+            <div id="feedContent" tabindex="-1">
+              <div
+                class="loading"
+                role="status"
+                aria-label="Loading deliveries"
+              >
+                <span class="skeleton"></span><span class="skeleton"></span
+                ><span class="skeleton"></span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -92,6 +171,7 @@
             ><span id="reward"><i data-i="zap"></i>+10 pts</span>
           </div>
           <p id="prompt">Loading next over…</p>
+          <div id="countdown"></div>
           <div id="buckets">
             <button data-bucket="0-5">0–5</button
             ><button data-bucket="6-10">6–10</button
@@ -100,31 +180,56 @@
           <button id="lock" data-action="lock" class="primary" disabled>
             <i data-i="lock-keyhole"></i>Lock prediction
           </button>
-          <div id="settled" hidden></div>
+          <div id="activePick" hidden></div>
+          <div id="settled" role="status" hidden></div>
         </section>
         <section class="card" id="social">
-          <div class="tabs">
-            <button class="active" data-social="ask">
+          <div class="tabs" role="tablist" aria-label="Fan zone">
+            <button
+              class="active"
+              data-social="ask"
+              id="tab-ask"
+              role="tab"
+              aria-selected="true"
+              aria-controls="ask"
+              tabindex="0"
+            >
               <i data-i="sparkles"></i>Ask the match</button
-            ><button data-social="chat">
+            ><button
+              data-social="chat"
+              id="tab-chat"
+              role="tab"
+              aria-selected="false"
+              aria-controls="chat"
+              tabindex="-1"
+            >
               <i data-i="messages-square"></i>Fan chat<span
                 id="unread"
                 hidden
               ></span>
             </button>
           </div>
-          <div id="ask">
+          <div id="ask" role="tabpanel" aria-labelledby="tab-ask">
             <div class="socialbody">
               <div id="intro">
                 <strong>What would you like to know?</strong>
                 <p>Answers from this match’s ball-by-ball data.</p>
               </div>
-              <div id="answers" role="log" hidden></div>
+              <div
+                id="answers"
+                role="log"
+                aria-label="Match answers"
+                tabindex="0"
+                hidden
+              ></div>
               <div id="suggestions">
-                <button>Who is the top scorer?</button
-                ><button>How many sixes so far?</button
-                ><button>What’s the run rate?</button>
+                <button data-short="Top scorer">Who is the top scorer?</button
+                ><button data-short="Sixes">How many sixes so far?</button
+                ><button data-short="Bowler">Who is bowling right now?</button>
               </div>
+            </div>
+            <div id="listening" role="status" hidden>
+              Listening… Tap the mic to cancel
             </div>
             <form id="askform">
               <input
@@ -146,10 +251,11 @@
               </button>
             </form>
           </div>
-          <div id="chat" hidden>
+          <div id="chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
             <div id="messages" role="log"></div>
             <form id="chatform">
               <input
+                aria-describedby="chatStatus"
                 id="text"
                 maxlength="280"
                 required
@@ -160,6 +266,10 @@
                 <i data-i="send"></i>
               </button>
             </form>
+            <div class="chatFooter">
+              <span id="chatStatus" role="status"></span
+              ><span id="counter" hidden></span>
+            </div>
           </div>
         </section>
         <section id="ranks" class="card">
@@ -183,7 +293,11 @@
         <i data-i="radio"></i>Match</button
       ><button data-action="predict"><i data-i="target"></i>Predict</button
       ><button data-action="ask"><i data-i="sparkles"></i>Ask</button
-      ><button data-action="chat"><i data-i="messages-square"></i>Chat</button
+      ><button data-action="chat">
+        <i data-i="messages-square"></i>Chat<span
+          id="mobileUnread"
+          hidden
+        ></span></button
       ><button data-action="board"><i data-i="trophy"></i>Ranks</button>
     </nav>
     <dialog aria-labelledby="modalTitle">
@@ -193,6 +307,11 @@
       <h2 id="modalTitle"></h2>
       <div id="modalBody"></div>
     </dialog>
+    <div id="recap" hidden>
+      <span id="recapText" role="status"></span>
+      <button data-action="missed">View missed deliveries</button>
+      <button data-action="dismissRecap" aria-label="Dismiss recap">×</button>
+    </div>
     <div id="toast" hidden role="status"></div>
   </body>
 </html>
